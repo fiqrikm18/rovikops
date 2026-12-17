@@ -1,0 +1,13 @@
+# Rust build artifacts. A workspace builds into one target directory.
+/target
+
+# Machine-local editor state. The shared config files are allowed below.
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+.DS_Store
+Thumbs.db
+desktop.ini

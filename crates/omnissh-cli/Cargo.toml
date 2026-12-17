@@ -1,0 +1,14 @@
+[package]
+name = "omnissh-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# The package keeps the -cli suffix so a future TUI or GUI package can
+# take the bare name; the shipped binary is what users type.
+[[bin]]
+name = "omnissh"
+path = "src/main.rs"

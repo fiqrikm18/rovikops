@@ -1,0 +1,83 @@
+# Architecture
+
+## Product vision
+
+omnissh is a cross-platform remote operations application. It takes the
+Termius idea, one client for SSH servers, and refuses to stop there.
+The target user manages servers, files, Kubernetes clusters, containers,
+and databases, plus the operational workflows that connect them, from a
+single system.
+
+In scope:
+
+- Remote servers over SSH, including interactive shells
+- File transfer to and from those servers
+- Kubernetes clusters: contexts, pods, logs, and exec
+- Containers on a local or remote Docker daemon
+- Databases reached through the servers or networks that host them
+- Saved workflows: repeated operation sequences a user runs often
+
+Out of scope for now:
+
+- A hosted service, sync backend, or team accounts. omnissh is a
+  local-first client: inventory and secrets stay on the user's machine.
+- A GUI. The command line is the first front end. A TUI or GUI arrives
+  once the core is proven.
+- Platform-specific behavior. Every platform omnissh targets is a
+  first-class citizen.
+
+## Workspace layout
+
+| Crate | Kind | Responsibility |
+| --- | --- | --- |
+| `omnissh-core` | lib | Domain model and provider contracts. No I/O. |
+| `omnissh-app` | lib | Config, session lifecycle, provider registry. Calls core. |
+| `omnissh-cli` | bin (`omnissh`) | Argument parsing and output. Calls app only. |
+
+Dependency direction is fixed: `omnissh-cli → omnissh-app →
+omnissh-core`. A dependency that points the wrong way is a design
+smell. Stop and re-record the decision here instead of working around
+it. The edges do not exist in `Cargo.toml` yet. Each lands with the
+first code that uses it, so no dependency ever sits idle.
+
+## Planned modules
+
+Modules are listed in the crate docs and land in this order:
+
+- `omnissh-core::error`, then `inventory`, then `provider`. The error
+  type comes first because every later module returns it.
+- `omnissh-app::config`, then `registry`, then `session`.
+- `omnissh-cli` subcommands follow the first provider that works end
+  to end.
+
+## Tooling and quality gates
+
+- `rust-toolchain.toml` pins stable with rustfmt and clippy. Every
+  IDE and CI runner picks the same toolchain up from it.
+- Workspace lints deny `unsafe_code`, warn on missing docs, and deny
+  `clippy::dbg_macro`. CI denies every clippy warning.
+- `make ci` runs the same gates locally: fmt check, clippy, tests,
+  build.
+- CI runs on ubuntu, macOS, and Windows because cross-platform in the
+  vision is a testable claim, not a slogan.
+
+## Decisions
+
+| Date | Decision | Why |
+| --- | --- | --- |
+| 2026-12-17 | Three crates instead of one | The vision spans several protocols. Early boundaries keep adapters out of the domain model. Splitting later is cheap, and so is merging, but starting with one crate means the first feature lands with no structure. |
+| 2026-12-17 | CLI binary first, no TUI or GUI crate yet | Fastest path to exercising the core, and it avoids committing to a UI framework before the domain is proven. |
+| 2026-12-17 | No dependencies, internal or external, until code uses them | Keeps the lockfile reviewable, avoids betting on crates before the problem shape is known, and cargo's `unused_dependencies` lint flags any dep no code uses. |
+| 2026-12-17 | Edition 2024, MSRV 1.85 | Edition 2024 is the stable baseline as of early 2025. MSRV matches it. |
+| 2026-12-17 | Binary named `omnissh`, package stays `omnissh-cli` | Users type `omnissh`. The package suffix keeps room for a future TUI or GUI package. |
+
+## Open questions
+
+- License. Nothing is published yet, so this is not urgent, but it must
+  be settled before the first release. MIT or Apache-2.0 is the Rust
+  norm for libraries; this is an application, so the answer may differ.
+- First provider to implement. SSH is the obvious start given the name,
+  but confirm before building on that assumption.
+- Config format and secret storage. TOML is the Rust default. Secrets
+  need a decision between OS keyring and an encrypted file.
+- Repository host. GitHub Actions is assumed in CI for now.

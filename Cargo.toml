@@ -1,0 +1,18 @@
+[workspace]
+members = ["crates/omnissh-core", "crates/omnissh-app", "crates/omnissh-cli"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+# omnissh handles credentials and talks to production infrastructure.
+# First-party code stays safe Rust.
+unsafe_code = "deny"
+# Every public item documents why it exists, not just what it does.
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
