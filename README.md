@@ -42,6 +42,22 @@ it up without extra setup:
 - **OpenCode.** Project skills live in `.opencode/skills/`:
   `brainstorming` before design work, `antislop` for prose.
 
+### Same lint rules in every editor
+
+Lint rules live in `[workspace.lints]` in `Cargo.toml`, which cargo
+applies to every toolchain and editor. On top of that, two settings
+keep the invocation identical:
+
+- `rust-analyzer.toml` sets `check.command = "clippy"` for every editor
+  that runs rust-analyzer (VS Code, Neovim, Zed, Helix, Emacs), so
+  diagnostics on save include clippy lints, not just `cargo check` ones.
+- `.vscode/settings.json` repeats the same value because the VS Code
+  extension pre-fills defaults that would otherwise override the shared
+  file. Keep the two in sync.
+
+`make lint` and CI deny all clippy warnings, so the final gate is the
+same no matter which editor produced the code.
+
 ## Layout
 
 ```text

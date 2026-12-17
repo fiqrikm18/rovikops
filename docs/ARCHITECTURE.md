@@ -56,6 +56,10 @@ Modules are listed in the crate docs and land in this order:
   IDE and CI runner picks the same toolchain up from it.
 - Workspace lints deny `unsafe_code`, warn on missing docs, and deny
   `clippy::dbg_macro`. CI denies every clippy warning.
+- Editor lint invocation is shared too. `rust-analyzer.toml` points
+  every rust-analyzer editor at clippy, and `.vscode/settings.json`
+  mirrors the same value because VS Code pre-fills defaults that would
+  override the shared file.
 - `make ci` runs the same gates locally: fmt check, clippy, tests,
   build.
 - CI runs on ubuntu, macOS, and Windows because cross-platform in the

@@ -27,6 +27,9 @@ The `make` targets wrap these. `make help` lists them.
 - Add a dependency only when a feature needs it, and say why in the
   commit message.
 - No new crate without a recorded reason in `docs/ARCHITECTURE.md`.
+- Editor lint settings live in two files that must agree:
+  `rust-analyzer.toml` and `.vscode/settings.json`. Change both or
+  neither.
 - Code comments explain why, not what. Skip comments that restate the
   code. Doc comments on public items state the contract: what the item
   guarantees, what it does not, and what it costs to call it.

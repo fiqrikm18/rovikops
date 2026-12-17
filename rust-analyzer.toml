@@ -1,0 +1,10 @@
+# Shared rust-analyzer settings for every editor: VS Code, Neovim, Zed,
+# Helix, and Emacs all read this file from the project root. Client-side
+# settings win over it, so editors that set the same value elsewhere stay
+# consistent. The workspace lint rules live in Cargo.toml; this file only
+# controls how rust-analyzer invokes cargo.
+#
+# Diagnostics on save run clippy, the same tool CI gates on. Plain
+# `cargo check` misses clippy lints, so every editor checks the same rules.
+[check]
+command = "clippy"
