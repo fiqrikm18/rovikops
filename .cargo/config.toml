@@ -1,0 +1,9 @@
+# Project cargo configuration shared by every toolchain, IDE, and CI job.
+
+[env]
+# russh -> aws-lc-rs -> aws-lc-sys compiles assembly on Windows x86-64 and
+# needs NASM. With this set, a machine without NASM falls back to the
+# prebuilt, CI-verified NASM objects shipped by aws-lc-sys; machines with
+# NASM still build from source. Without it, Windows builds fail unless
+# every developer installs NASM by hand.
+AWS_LC_SYS_PREBUILT_NASM = "1"

@@ -12,6 +12,12 @@ editor configuration are in place. No product code is implemented yet.
 
 - Rust stable through [rustup](https://rustup.rs). The toolchain in
   `rust-toolchain.toml` installs itself on the first `cargo` command.
+- Windows: Visual Studio Build Tools with the "Desktop development with
+  C++" workload. `aws-lc-sys`, pulled in by russh, compiles C code and
+  needs NASM on x86-64. The project sets `AWS_LC_SYS_PREBUILT_NASM` in
+  `.cargo/config.toml`, so builds fall back to prebuilt NASM objects
+  when NASM is absent. Install it with `winget install NASM.NASM` if
+  you prefer source-built assembly; it takes precedence when present.
 - [GNU make](https://www.gnu.org/software/make/) for the `make` targets.
   Optional: every target maps to one plain `cargo` command. On Windows,
   `scoop install make` or `choco install make` if you want them.
