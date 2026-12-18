@@ -21,5 +21,6 @@ dbg_macro = "deny"
 # Explicit crypto backend. aws-lc-rs needs NASM or the prebuilt-nasm
 # fallback on Windows x86-64, configured in .cargo/config.toml.
 russh = { version = "0.66.2", features = ["aws-lc-rs"] }
+thiserror = "2.0.21"
 tokio = { version = "1", features = ["full"] }
 anyhow = "1.0.105"

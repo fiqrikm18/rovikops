@@ -898,18 +898,25 @@ dependencies = [
 name = "omnissh-app"
 version = "0.1.0"
 dependencies = [
- "anyhow",
+ "omnissh-core",
  "russh",
- "tokio",
 ]
 
 [[package]]
 name = "omnissh-cli"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "omnissh-app",
+ "tokio",
+]
 
 [[package]]
 name = "omnissh-core"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "once_cell"

@@ -7,6 +7,9 @@
 //!
 //! Modules planned here, in the order the first features will need them:
 //!
-//! - `error`: the crate-wide error type and result alias
 //! - `inventory`: hosts, clusters, containers, and database targets
 //! - `provider`: the trait every protocol adapter implements
+
+mod error;
+
+pub use error::{Error, Result};

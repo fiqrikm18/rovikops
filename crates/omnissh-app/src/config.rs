@@ -1,4 +1,4 @@
-struct Config {
+pub(crate) struct Config {
     user: String,
     host: String,
     port: u16,
@@ -8,7 +8,7 @@ struct Config {
 }
 
 impl Config {
-    fn from_target(target: String) -> Self {
+    pub fn from_target(target: String) -> Self {
         if target.trim().is_empty() {
             return Self {
                 user: String::from("root"),
@@ -58,6 +58,10 @@ impl Config {
 
     pub fn set_openssh_cert_path(&mut self, openssh_cert_path: Option<String>) {
         self.openssh_cert_path = openssh_cert_path;
+    }
+
+    pub fn to_socket_addrs(self) -> (String, u16) {
+        (self.host, self.port)
     }
 }
 
@@ -109,6 +113,38 @@ mod config_tests {
         let config = Config::from_target(target);
         assert_eq!(config.user, "root");
         assert_eq!(config.host, "127.0.0.1");
+        assert_eq!(config.port, 22);
+    }
+
+    #[test]
+    fn to_socket_addrs_returns_parsed_host_and_port() {
+        let target = String::from("deploy@10.0.0.5:2222");
+
+        let config = Config::from_target(target);
+        assert_eq!(config.to_socket_addrs(), (String::from("10.0.0.5"), 2222));
+    }
+
+    #[test]
+    fn to_socket_addrs_with_empty_target_returns_defaults() {
+        let target = String::from("");
+
+        let config = Config::from_target(target);
+        assert_eq!(config.to_socket_addrs(), (String::from("127.0.0.1"), 22));
+    }
+
+    #[test]
+    fn parse_from_target_with_invalid_port_falls_back_to_default() {
+        let target = String::from("root@127.0.0.1:notaport");
+
+        let config = Config::from_target(target);
+        assert_eq!(config.port, 22);
+    }
+
+    #[test]
+    fn parse_from_target_with_out_of_range_port_falls_back_to_default() {
+        let target = String::from("root@127.0.0.1:70000");
+
+        let config = Config::from_target(target);
         assert_eq!(config.port, 22);
     }
 }

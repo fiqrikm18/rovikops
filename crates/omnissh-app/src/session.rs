@@ -1,35 +1,29 @@
 use crate::client::SSHClient;
-use std::path::Path;
+use crate::config::Config;
+use omnissh_core::{Error, Result};
 use std::sync::Arc;
-use tokio::net::ToSocketAddrs;
 
-struct Session {
+pub(crate) struct Session {
     session: russh::client::Handle<SSHClient>,
 }
 
 impl Session {
-    async fn connect<P, A>(
-        key_path: P,
-        user: impl Into<String>,
-        openssh_cert_path: Option<P>,
-        addrs: A,
-    ) -> anyhow::Result<Self>
-    where
-        P: AsRef<Path>,
-        A: ToSocketAddrs,
-    {
+    pub async fn connect(clientConfig: Config) -> Result<Self> {
         let config = russh::client::Config::default();
         let config = Arc::new(config);
         let sh = SSHClient {};
-        let session = russh::client::connect(config, addrs, sh).await?;
+        let session = russh::client::connect(config, clientConfig.to_socket_addrs(), sh)
+            .await
+            .map_err(|err| Error::remote("connect", err))?;
 
         Ok(Self { session })
     }
 
-    async fn close(&mut self) -> anyhow::Result<()> {
+    pub async fn close(&mut self) -> Result<()> {
         self.session
             .disconnect(russh::Disconnect::ByApplication, "", "English")
-            .await?;
+            .await
+            .map_err(|err| Error::remote("disconnect", err))?;
 
         Ok(())
     }

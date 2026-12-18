@@ -37,15 +37,16 @@ Out of scope for now:
 Dependency direction is fixed: `omnissh-cli → omnissh-app →
 omnissh-core`. A dependency that points the wrong way is a design
 smell. Stop and re-record the decision here instead of working around
-it. The edges do not exist in `Cargo.toml` yet. Each lands with the
-first code that uses it, so no dependency ever sits idle.
+it. The first edge, `omnissh-app → omnissh-core`, landed with the
+shared error type. Each edge lands with the first code that uses it,
+so no dependency ever sits idle.
 
 ## Planned modules
 
 Modules are listed in the crate docs and land in this order:
 
-- `omnissh-core::error`, then `inventory`, then `provider`. The error
-  type comes first because every later module returns it.
+- `omnissh-core::error` landed first because every later module returns
+  it. Next: `inventory`, then `provider`.
 - `omnissh-app::config`, then `registry`, then `session`.
 - `omnissh-cli` subcommands follow the first provider that works end
   to end.
@@ -74,6 +75,7 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-17 | No dependencies, internal or external, until code uses them | Keeps the lockfile reviewable, avoids betting on crates before the problem shape is known, and cargo's `unused_dependencies` lint flags any dep no code uses. |
 | 2026-12-17 | Edition 2024, MSRV 1.85 | Edition 2024 is the stable baseline as of early 2025. MSRV matches it. |
 | 2026-12-17 | Binary named `omnissh`, package stays `omnissh-cli` | Users type `omnissh`. The package suffix keeps room for a future TUI or GUI package. |
+| 2026-12-18 | One transport-agnostic error type in core; protocol errors wrap into `Error::Remote` with context and source | Core must not depend on russh or any protocol. App and cli boundaries return the typed error so callers match on domain categories; anyhow stays out of libraries until a binary needs it. |
 
 ## Open questions
 

@@ -14,3 +14,15 @@
 mod client;
 mod config;
 mod session;
+
+use crate::config::Config;
+use crate::session::Session;
+use omnissh_core::Result;
+
+/// connect create new connection for omni ssh client
+pub async fn connect(target: String) -> Result<()> {
+    let omni_conf = Config::from_target(target);
+    Session::connect(omni_conf).await?;
+
+    Ok(())
+}
