@@ -3,14 +3,14 @@ name: rust-engineering
 description: >
   Enforces idiomatic Rust ownership, safe async tokio concurrency, explicit typed error
   handling, clean module boundaries, and cargo verification gates. Pairs with
-  brainstorming (pre-code design) and anti-slop (scope discipline and no bloat).
+  brainstorming (pre-code design) and antislop (scope discipline and no bloat).
 ---
 
 # Rust Engineering Skill
 
-## Pairing Contract with `brainstorming` & `anti-slop`
+## Pairing Contract with `brainstorming` & `antislop`
 - **Before coding (`brainstorming`):** Confirm requirements, public APIs/types, state transitions, failure modes, and crate/module boundaries. Do not write implementation code until scope and invariants are clear.
-- **During implementation (`anti-slop`):** Write only what is asked. No speculative abstractions, wrapper layers, unused dependencies, or unrelated edits to existing code.
+- **During implementation (`antislop`):** Write only what is asked. No speculative abstractions, wrapper layers, unused dependencies, or unrelated edits to existing code.
 - **Before finishing (this skill):** Every modified crate must pass the **Verification Gates** below, and every non-obvious trade-off or deviation must be stated concisely.
 
 ---
@@ -46,3 +46,15 @@ Run these checks in the affected workspace or crate before reporting completion:
    ```bash
    cargo check --workspace --all-targets
    cargo clippy --workspace --all-targets -- -D warnings
+   ```
+2. **Test:**
+   ```bash
+   cargo test --workspace
+   ```
+3. **Format:**
+   ```bash
+   cargo fmt --all -- --check
+   ```
+
+These gates match `make ci` and the GitHub Actions workflow, so a local
+pass means CI passes.
