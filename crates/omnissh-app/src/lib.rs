@@ -10,3 +10,7 @@
 //! - `config`: loading and validating user configuration
 //! - `registry`: provider lookup by target kind
 //! - `session`: connect, reconnect, and teardown for a remote target
+
+mod client;
+mod config;
+mod session;
