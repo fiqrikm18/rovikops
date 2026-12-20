@@ -19,8 +19,8 @@ The `make` targets wrap these. `make help` lists them.
 
 ## Rules
 
-- Layering: `omnissh-cli → omnissh-app → omnissh-core`. Lower layers
-  never depend on higher ones.
+- Layering: front ends (`omnissh-cli`, `omnissh-gui`) → `omnissh-app`
+  → `omnissh-core`. Lower layers never depend on higher ones.
 - `unsafe_code` is denied and `missing_docs` warns on every public item.
 - Clippy warnings fail CI. Fix the code instead of silencing the lint,
   unless the lint is genuinely wrong and the reason is written down.

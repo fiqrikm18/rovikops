@@ -13,6 +13,7 @@
 
 mod client;
 mod config;
+mod known_hosts;
 mod session;
 
 use crate::config::Config;

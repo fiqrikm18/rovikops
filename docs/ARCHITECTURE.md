@@ -21,8 +21,8 @@ Out of scope for now:
 
 - A hosted service, sync backend, or team accounts. omnissh is a
   local-first client: inventory and secrets stay on the user's machine.
-- A GUI. The command line is the first front end. A TUI or GUI arrives
-  once the core is proven.
+- A working GUI. The command line is the first front end; `omnissh-gui`
+  is a placeholder until the core is proven.
 - Platform-specific behavior. Every platform omnissh targets is a
   first-class citizen.
 
@@ -33,9 +33,10 @@ Out of scope for now:
 | `omnissh-core` | lib | Domain model and provider contracts. No I/O. |
 | `omnissh-app` | lib | Config, session lifecycle, provider registry. Calls core. |
 | `omnissh-cli` | bin (`omnissh`) | Argument parsing and output. Calls app only. |
+| `omnissh-gui` | bin (`omnissh-gui`) | Placeholder for the GUI front end. Calls app only. |
 
-Dependency direction is fixed: `omnissh-cli → omnissh-app →
-omnissh-core`. A dependency that points the wrong way is a design
+Dependency direction is fixed: front ends (`omnissh-cli`, `omnissh-gui`)
+→ `omnissh-app` → `omnissh-core`. A dependency that points the wrong way is a design
 smell. Stop and re-record the decision here instead of working around
 it. The first edge, `omnissh-app → omnissh-core`, landed with the
 shared error type. Each edge lands with the first code that uses it,
@@ -76,6 +77,8 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-17 | Edition 2024, MSRV 1.85 | Edition 2024 is the stable baseline as of early 2025. MSRV matches it. |
 | 2026-12-17 | Binary named `omnissh`, package stays `omnissh-cli` | Users type `omnissh`. The package suffix keeps room for a future TUI or GUI package. |
 | 2026-12-18 | One transport-agnostic error type in core; protocol errors wrap into `Error::Remote` with context and source | Core must not depend on russh or any protocol. App and cli boundaries return the typed error so callers match on domain categories; anyhow stays out of libraries until a binary needs it. |
+| 2026-12-18 | SSH host-key verification fails closed against `~/.ssh/known_hosts` in `omnissh-app::known_hosts` | Plain keys, `@cert-authority` host certificates, and `@revoked` entries are matched by host pattern (wildcards, negation, hashed hostnames). Trust failures are core error variants, so callers can tell unknown, changed, revoked, and bad-certificate keys apart without parsing russh errors. |
+| 2026-12-20 | Add the `omnissh-gui` binary crate as a placeholder | Reserves the GUI front-end package alongside `omnissh-cli` so both front ends build on `omnissh-app` without another workspace restructure later. |
 
 ## Open questions
 

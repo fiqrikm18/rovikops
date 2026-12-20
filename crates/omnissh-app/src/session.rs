@@ -1,6 +1,7 @@
 use crate::client::SSHClient;
 use crate::config::Config;
 use omnissh_core::{Error, Result};
+use russh::MethodSet;
 use std::sync::Arc;
 
 pub(crate) struct Session {
@@ -8,13 +9,15 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub async fn connect(clientConfig: Config) -> Result<Self> {
+    pub async fn connect(client_config: Config) -> Result<Self> {
         let config = russh::client::Config::default();
         let config = Arc::new(config);
-        let sh = SSHClient {};
-        let session = russh::client::connect(config, clientConfig.to_socket_addrs(), sh)
+        let sh = SSHClient::new(client_config.host().to_string(), client_config.port())?;
+        let mut session = russh::client::connect(config, client_config.to_socket_addrs(), sh)
             .await
-            .map_err(|err| Error::remote("connect", err))?;
+            .map_err(Error::from)?;
+
+        authenticate(&mut session, &client_config).await?;
 
         Ok(Self { session })
     }
@@ -27,4 +30,13 @@ impl Session {
 
         Ok(())
     }
+}
+
+async fn authenticate(
+    session: &mut russh::client::Handle<SSHClient>,
+    config: &Config,
+) -> Result<()> {
+    println!("Authenticating on {}", config.host());
+    println!("Method set list {:#?}", MethodSet::client_supported());
+    Ok(())
 }

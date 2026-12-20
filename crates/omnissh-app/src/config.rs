@@ -60,8 +60,24 @@ impl Config {
         self.openssh_cert_path = openssh_cert_path;
     }
 
-    pub fn to_socket_addrs(self) -> (String, u16) {
-        (self.host, self.port)
+    pub fn to_socket_addrs(&self) -> (String, u16) {
+        (self.host.clone(), self.port)
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+
+    pub fn openssh_cert_path(&self) -> Option<&str> {
+        self.openssh_cert_path.as_deref()
     }
 }
 

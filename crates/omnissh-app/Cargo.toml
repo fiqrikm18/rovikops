@@ -10,3 +10,11 @@ workspace = true
 [dependencies]
 omnissh-core = { path = "../omnissh-core" }
 russh = { workspace = true }
+home = { workspace = true }
+tokio = { workspace = true }
+sha1 = { workspace = true }
+hmac = { workspace = true }
+data-encoding = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
