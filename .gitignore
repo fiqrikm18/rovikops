@@ -2,7 +2,8 @@
 /target
 
 # Machine-local editor state. The shared config files are allowed below.
-.idea/
+.idea/*
+!.idea/runConfigurations/
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json

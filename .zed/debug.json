@@ -1,0 +1,22 @@
+[
+  {
+    "label": "Debug omnissh-cli (omnissh)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "sourceLanguages": ["rust"],
+    "build": {
+      "command": "cargo",
+      "args": ["build", "--package", "omnissh-cli", "--bin", "omnissh"]
+    }
+  },
+  {
+    "label": "Debug omnissh-gui",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "sourceLanguages": ["rust"],
+    "build": {
+      "command": "cargo",
+      "args": ["build", "--package", "omnissh-gui", "--bin", "omnissh-gui"]
+    }
+  }
+]

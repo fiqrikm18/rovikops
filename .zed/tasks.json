@@ -1,0 +1,12 @@
+[
+  {
+    "label": "Run omnissh-cli (omnissh)",
+    "command": "cargo",
+    "args": ["run", "--package", "omnissh-cli", "--bin", "omnissh"]
+  },
+  {
+    "label": "Run omnissh-gui",
+    "command": "cargo",
+    "args": ["run", "--package", "omnissh-gui", "--bin", "omnissh-gui"]
+  }
+]

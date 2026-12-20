@@ -4,10 +4,22 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Debug omnissh",
-      "program": "${workspaceFolder}/target/debug/omnissh",
+      "name": "Debug omnissh-cli (omnissh)",
+      "cargo": {
+        "args": ["build", "--package", "omnissh-cli", "--bin", "omnissh"]
+      },
       "cwd": "${workspaceFolder}",
-      "preLaunchTask": "build"
+      "sourceLanguages": ["rust"]
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug omnissh-gui",
+      "cargo": {
+        "args": ["build", "--package", "omnissh-gui", "--bin", "omnissh-gui"]
+      },
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": ["rust"]
     }
   ]
 }

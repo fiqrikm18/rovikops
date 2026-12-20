@@ -26,6 +26,7 @@ editor configuration are in place. No product code is implemented yet.
 
 ```sh
 cargo run -p omnissh-cli   # or: make run
+cargo run -p omnissh-gui   # placeholder GUI binary
 cargo test --workspace     # or: make test
 make lint                  # clippy with warnings denied
 make help                  # every target
@@ -36,15 +37,25 @@ make help                  # every target
 The workspace is plain Cargo plus standard toolchain files, so IDEs pick
 it up without extra setup:
 
-- **VS Code / VSCodium.** Open the folder and accept the extensions in
-  `.vscode/extensions.json`. Build, test, and lint tasks plus a debug
-  launch config ship in `.vscode/`.
+- **VS Code / VSCodium / Trae.** Open the folder and accept the extensions in
+  `.vscode/extensions.json`. Build, test, and lint tasks ship in
+  `.vscode/tasks.json`. `.vscode/launch.json` holds launch configurations
+  for both binaries: `Debug omnissh-cli (omnissh)` and `Debug omnissh-gui`.
+  Pick one in the Run and Debug drop-down; CodeLLDB builds that binary
+  through Cargo before launching it.
 - **Neovim / LazyVim.** Enable the Rust extra (`LazyExtras` then
   `lang.rust`). rust-analyzer reads `rust-toolchain.toml` and the
-  workspace lints from `Cargo.toml` automatically.
+  workspace lints from `Cargo.toml` automatically. rustaceanvim lists both
+  Cargo binaries as runnables (`:RustLsp runnables`); no project run file
+  is needed.
+- **Zed.** `.zed/debug.json` defines CodeLLDB configurations for both
+  binaries, and `.zed/tasks.json` defines `cargo run` tasks. Pick either
+  from Zed's debug or task modal.
 - **RustRover / IntelliJ.** Open the folder as a Cargo project. The IDE
-  discovers the workspace, toolchain, and run configuration from
-  `Cargo.toml`. Nothing needs to be committed under `.idea/`.
+  discovers the workspace and toolchain from `Cargo.toml`, and shared Cargo
+  run configurations for both binaries live in `.idea/runConfigurations/`.
+  Select `Run omnissh-cli` or `Run omnissh-gui` in the run configuration
+  list. Other `.idea/` state stays local and ignored.
 - **OpenCode.** Project skills live in `.opencode/skills/`:
   `brainstorming` before design work, `antislop` for prose.
 
@@ -71,11 +82,12 @@ crates/
   omnissh-core    domain model and provider contracts
   omnissh-app     config, sessions, and the provider registry
   omnissh-cli     command line front end (binary: omnissh)
+  omnissh-gui     GUI front end placeholder (binary: omnissh-gui)
 docs/
   ARCHITECTURE.md vision, layering rules, decisions
 ```
 
-Dependency direction is `omnissh-cli → omnissh-app → omnissh-core`.
+Dependency direction is `front ends → omnissh-app → omnissh-core`.
 Read `docs/ARCHITECTURE.md` before adding crates or dependencies.
 
 ## Contributing
