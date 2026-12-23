@@ -19,6 +19,9 @@ mod session;
 use crate::config::Config;
 use crate::session::Session;
 use omnissh_core::Result;
+use std::fmt;
+use std::io;
+use std::sync::Arc;
 
 /// Authentication method forced for an SSH connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +30,40 @@ pub enum AuthMethod {
     PublicKey,
     /// Account password.
     Password,
+    /// Server-driven keyboard-interactive prompts.
+    KeyboardInteractive,
 }
 
+/// One prompt sent by an SSH server during keyboard-interactive authentication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthPrompt {
+    /// Prompt text shown to the user.
+    pub prompt: String,
+    /// Whether the response is echoed back to the terminal.
+    pub echo: bool,
+}
+
+/// A keyboard-interactive challenge sent by the SSH server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardInteractiveChallenge {
+    /// Challenge name; empty when the server omits it.
+    pub name: String,
+    /// Instructions for the challenge; empty when the server omits them.
+    pub instructions: String,
+    /// Prompts that must be answered in order.
+    pub prompts: Vec<AuthPrompt>,
+}
+
+/// Answers a keyboard-interactive challenge with one response per prompt.
+///
+/// The handler runs on a blocking worker thread so it may read from a
+/// terminal. Returning a response count that differs from the prompt count
+/// fails authentication.
+pub type KeyboardInteractiveHandler =
+    Arc<dyn Fn(&KeyboardInteractiveChallenge) -> io::Result<Vec<String>> + Send + Sync>;
+
 /// Connection parameters for [`connect`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ConnectOptions {
     /// Target in `<user>@<host>:<port>` form.
     pub target: String,
@@ -40,8 +73,31 @@ pub struct ConnectOptions {
     pub key_path: Option<String>,
     /// Path to the OpenSSH user certificate used with `key_path`.
     pub openssh_cert_path: Option<String>,
-    /// Authentication method to use; `None` tries public key then password.
+    /// Authentication method to use; `None` tries public key, password,
+    /// then keyboard-interactive when a handler is configured.
     pub authenticate_method: Option<AuthMethod>,
+    /// Handler for keyboard-interactive prompts; required to use that method.
+    pub keyboard_interactive_handler: Option<KeyboardInteractiveHandler>,
+}
+
+impl fmt::Debug for ConnectOptions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ConnectOptions")
+            .field("target", &self.target)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("key_path", &self.key_path)
+            .field("openssh_cert_path", &self.openssh_cert_path)
+            .field("authenticate_method", &self.authenticate_method)
+            .field(
+                "keyboard_interactive_handler",
+                &self
+                    .keyboard_interactive_handler
+                    .as_ref()
+                    .map(|_| "<handler>"),
+            )
+            .finish()
+    }
 }
 
 /// Connect to an SSH target using the provided options.
@@ -56,7 +112,7 @@ pub async fn connect(options: ConnectOptions) -> Result<()> {
         omni_conf.set_authenticate_method(Some(method.into()));
     }
 
-    Session::connect(omni_conf).await?;
+    Session::connect(omni_conf, options.keyboard_interactive_handler).await?;
 
     Ok(())
 }
@@ -66,6 +122,7 @@ impl From<AuthMethod> for russh::MethodKind {
         match method {
             AuthMethod::PublicKey => Self::PublicKey,
             AuthMethod::Password => Self::Password,
+            AuthMethod::KeyboardInteractive => Self::KeyboardInteractive,
         }
     }
 }

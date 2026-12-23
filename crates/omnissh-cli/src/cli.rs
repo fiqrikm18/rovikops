@@ -8,6 +8,9 @@ pub(crate) enum AuthMethod {
     PublicKey,
     /// Account password.
     Password,
+    /// Server-driven keyboard-interactive prompts.
+    #[value(name = "keyboard-interactive")]
+    KeyboardInteractive,
 }
 
 impl From<AuthMethod> for omnissh_app::AuthMethod {
@@ -15,6 +18,7 @@ impl From<AuthMethod> for omnissh_app::AuthMethod {
         match method {
             AuthMethod::PublicKey => Self::PublicKey,
             AuthMethod::Password => Self::Password,
+            AuthMethod::KeyboardInteractive => Self::KeyboardInteractive,
         }
     }
 }
@@ -259,6 +263,22 @@ mod tests {
                 "id_ed25519-cert.pub",
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_keyboard_interactive_auth_method() {
+        let cli = parse(&[
+            "omnissh",
+            "user@example.com",
+            "--auth-method",
+            "keyboard-interactive",
+        ]);
+
+        assert_eq!(cli.auth_method(), Some(AuthMethod::KeyboardInteractive));
+        assert_eq!(
+            omnissh_app::AuthMethod::from(cli.auth_method().expect("auth method present")),
+            omnissh_app::AuthMethod::KeyboardInteractive
         );
     }
 

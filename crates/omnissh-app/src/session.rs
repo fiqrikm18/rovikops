@@ -1,7 +1,8 @@
 use crate::client::SSHClient;
 use crate::config::Config;
+use crate::{AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler};
 use omnissh_core::{Error, Result};
-use russh::client::AuthResult;
+use russh::client::{AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::{PrivateKeyWithHashAlg, load_openssh_certificate, load_secret_key};
 use russh::{MethodKind, MethodSet};
@@ -12,7 +13,10 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub async fn connect(client_config: Config) -> Result<Self> {
+    pub async fn connect(
+        client_config: Config,
+        keyboard_interactive_handler: Option<KeyboardInteractiveHandler>,
+    ) -> Result<Self> {
         let config = russh::client::Config::default();
         let config = Arc::new(config);
         let sh = SSHClient::new(client_config.host().to_string(), client_config.port())?;
@@ -20,7 +24,12 @@ impl Session {
             .await
             .map_err(Error::from)?;
 
-        authenticate(&mut session, &client_config).await?;
+        authenticate(
+            &mut session,
+            &client_config,
+            keyboard_interactive_handler.as_ref(),
+        )
+        .await?;
 
         Ok(Self { session })
     }
@@ -38,6 +47,7 @@ impl Session {
 async fn authenticate(
     session: &mut russh::client::Handle<SSHClient>,
     config: &Config,
+    keyboard_interactive_handler: Option<&KeyboardInteractiveHandler>,
 ) -> Result<()> {
     let key = match config.key_path() {
         Some(path) => Some(Arc::new(
@@ -86,6 +96,10 @@ async fn authenticate(
     let available: Vec<MethodKind> = [
         (MethodKind::PublicKey, key.is_some()),
         (MethodKind::Password, password.is_some()),
+        (
+            MethodKind::KeyboardInteractive,
+            keyboard_interactive_handler.is_some(),
+        ),
     ]
     .into_iter()
     .filter_map(|(kind, exists)| exists.then_some(kind))
@@ -96,13 +110,15 @@ async fn authenticate(
         Some(method) => {
             if !available.contains(&method) {
                 return Err(auth_config_error(
-                    "configured authentication method has no usable credential",
+                    "configured authentication method has no usable credential or handler",
                 ));
             }
             method
         }
         None => *available.first().ok_or_else(|| {
-            auth_config_error("configured authentication method has no available credential")
+            auth_config_error(
+                "configured authentication method has no available credential or handler",
+            )
         })?,
     };
 
@@ -139,6 +155,14 @@ async fn authenticate(
                     .await
                     .map_err(|err| Error::remote("authenticate with password", err))?
             }
+            MethodKind::KeyboardInteractive => {
+                let handler = keyboard_interactive_handler.ok_or_else(|| {
+                    auth_config_error(
+                        "keyboard_interactive_handler is required for keyboard-interactive",
+                    )
+                })?;
+                authenticate_keyboard_interactive(session, config.user(), handler).await?
+            }
             _ => return Err(auth_config_error("unsupported authentication method")),
         };
 
@@ -164,6 +188,68 @@ async fn authenticate(
 
         method = next;
         allow_fallback = true;
+    }
+}
+
+async fn authenticate_keyboard_interactive(
+    session: &mut russh::client::Handle<SSHClient>,
+    user: &str,
+    handler: &KeyboardInteractiveHandler,
+) -> Result<AuthResult> {
+    let mut response = session
+        .authenticate_keyboard_interactive_start(user, None::<String>)
+        .await
+        .map_err(|err| Error::remote("start keyboard-interactive authentication", err))?;
+
+    loop {
+        match response {
+            KeyboardInteractiveAuthResponse::Success => return Ok(AuthResult::Success),
+            KeyboardInteractiveAuthResponse::Failure {
+                partial_success,
+                remaining_methods,
+            } => {
+                return Ok(AuthResult::Failure {
+                    partial_success,
+                    remaining_methods,
+                });
+            }
+            KeyboardInteractiveAuthResponse::InfoRequest {
+                name,
+                instructions,
+                prompts,
+            } => {
+                let challenge = KeyboardInteractiveChallenge {
+                    name,
+                    instructions,
+                    prompts: prompts
+                        .into_iter()
+                        .map(|prompt| AuthPrompt {
+                            prompt: prompt.prompt,
+                            echo: prompt.echo,
+                        })
+                        .collect(),
+                };
+                let prompt_count = challenge.prompts.len();
+                let handler = Arc::clone(handler);
+                let responses = tokio::task::spawn_blocking(move || handler(&challenge))
+                    .await
+                    .map_err(|err| Error::remote("answer keyboard-interactive prompt", err))?
+                    .map_err(|err| Error::remote("answer keyboard-interactive prompt", err))?;
+
+                if responses.len() != prompt_count {
+                    return Err(auth_config_error(
+                        "keyboard-interactive handler returned wrong number of responses",
+                    ));
+                }
+
+                response = session
+                    .authenticate_keyboard_interactive_respond(responses)
+                    .await
+                    .map_err(|err| {
+                        Error::remote("respond to keyboard-interactive authentication", err)
+                    })?;
+            }
+        }
     }
 }
 

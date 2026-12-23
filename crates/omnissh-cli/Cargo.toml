@@ -17,5 +17,6 @@ path = "src/main.rs"
 tokio = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
+rpassword = { workspace = true }
 
 omnissh-app = { path = "../omnissh-app" }
