@@ -18,7 +18,15 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("connecting to {target}");
     }
 
-    omnissh_app::connect(target, cli.password().map(str::to_owned)).await?;
+    let options = omnissh_app::ConnectOptions {
+        target,
+        password: cli.password().map(str::to_owned),
+        key_path: cli.key_path().map(str::to_owned),
+        openssh_cert_path: cli.openssh_cert_path().map(str::to_owned),
+        authenticate_method: cli.auth_method().map(Into::into),
+    };
+
+    omnissh_app::connect(options).await?;
 
     Ok(())
 }

@@ -1,5 +1,23 @@
 use anyhow::bail;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum AuthMethod {
+    /// Public key or OpenSSH user certificate.
+    #[value(name = "publickey")]
+    PublicKey,
+    /// Account password.
+    Password,
+}
+
+impl From<AuthMethod> for omnissh_app::AuthMethod {
+    fn from(method: AuthMethod) -> Self {
+        match method {
+            AuthMethod::PublicKey => Self::PublicKey,
+            AuthMethod::Password => Self::Password,
+        }
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None, arg_required_else_help = true)]
@@ -32,6 +50,18 @@ pub(crate) struct Cli {
     /// Password for connection.
     #[arg(short = 'P', long)]
     password: Option<String>,
+
+    /// Path to the OpenSSH private key.
+    #[arg(short = 'k', long)]
+    key_path: Option<String>,
+
+    /// Path to the OpenSSH user certificate (`*-cert.pub`).
+    #[arg(short = 'c', long, requires = "key_path")]
+    openssh_cert_path: Option<String>,
+
+    /// Force one authentication method; omit for automatic order.
+    #[arg(short = 'a', long, value_enum)]
+    auth_method: Option<AuthMethod>,
 }
 
 // Setters complete the read/write surface of the CLI value; the current main
@@ -61,6 +91,18 @@ impl Cli {
     pub(crate) fn set_password(&mut self, password: Option<String>) {
         self.password = password;
     }
+
+    pub(crate) fn set_key_path(&mut self, key_path: Option<String>) {
+        self.key_path = key_path;
+    }
+
+    pub(crate) fn set_openssh_cert_path(&mut self, openssh_cert_path: Option<String>) {
+        self.openssh_cert_path = openssh_cert_path;
+    }
+
+    pub(crate) fn set_auth_method(&mut self, auth_method: Option<AuthMethod>) {
+        self.auth_method = auth_method;
+    }
 }
 
 impl Cli {
@@ -86,6 +128,18 @@ impl Cli {
 
     pub(crate) fn password(&self) -> Option<&str> {
         self.password.as_deref()
+    }
+
+    pub(crate) fn key_path(&self) -> Option<&str> {
+        self.key_path.as_deref()
+    }
+
+    pub(crate) fn openssh_cert_path(&self) -> Option<&str> {
+        self.openssh_cert_path.as_deref()
+    }
+
+    pub(crate) fn auth_method(&self) -> Option<AuthMethod> {
+        self.auth_method
     }
 
     pub(crate) fn resolve_target(&self) -> anyhow::Result<String> {
@@ -174,6 +228,41 @@ mod tests {
     }
 
     #[test]
+    fn parses_authentication_flags() {
+        let cli = parse(&[
+            "omnissh",
+            "user@example.com",
+            "--key-path",
+            "id_ed25519",
+            "--openssh-cert-path",
+            "id_ed25519-cert.pub",
+            "--auth-method",
+            "publickey",
+        ]);
+
+        assert_eq!(cli.key_path(), Some("id_ed25519"));
+        assert_eq!(cli.openssh_cert_path(), Some("id_ed25519-cert.pub"));
+        assert_eq!(cli.auth_method(), Some(AuthMethod::PublicKey));
+        assert_eq!(
+            omnissh_app::AuthMethod::from(cli.auth_method().expect("auth method present")),
+            omnissh_app::AuthMethod::PublicKey
+        );
+    }
+
+    #[test]
+    fn certificate_path_requires_key_path() {
+        assert!(
+            Cli::try_parse_from([
+                "omnissh",
+                "user@example.com",
+                "--openssh-cert-path",
+                "id_ed25519-cert.pub",
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
     fn getters_and_setters_round_trip() {
         let mut cli = parse(&["omnissh", "--host", "example.com"]);
 
@@ -183,6 +272,9 @@ mod tests {
         cli.set_user(Some(String::from("deploy")));
         cli.set_host(Some(String::from("other.example.com")));
         cli.set_password(Some(String::from("secret")));
+        cli.set_key_path(Some(String::from("id_ed25519")));
+        cli.set_openssh_cert_path(Some(String::from("id_ed25519-cert.pub")));
+        cli.set_auth_method(Some(AuthMethod::Password));
 
         assert_eq!(cli.target(), Some("user@example.com:2222"));
         assert!(cli.debug());
@@ -190,5 +282,8 @@ mod tests {
         assert_eq!(cli.user(), Some("deploy"));
         assert_eq!(cli.host(), Some("other.example.com"));
         assert_eq!(cli.password(), Some("secret"));
+        assert_eq!(cli.key_path(), Some("id_ed25519"));
+        assert_eq!(cli.openssh_cert_path(), Some("id_ed25519-cert.pub"));
+        assert_eq!(cli.auth_method(), Some(AuthMethod::Password));
     }
 }
