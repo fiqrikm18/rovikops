@@ -79,6 +79,7 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-18 | One transport-agnostic error type in core; protocol errors wrap into `Error::Remote` with context and source | Core must not depend on russh or any protocol. App and cli boundaries return the typed error so callers match on domain categories; anyhow stays out of libraries until a binary needs it. |
 | 2026-12-18 | SSH host-key verification fails closed against `~/.ssh/known_hosts` in `omnissh-app::known_hosts` | Plain keys, `@cert-authority` host certificates, and `@revoked` entries are matched by host pattern (wildcards, negation, hashed hostnames). Trust failures are core error variants, so callers can tell unknown, changed, revoked, and bad-certificate keys apart without parsing russh errors. |
 | 2026-12-20 | Add the `omnissh-gui` binary crate as a placeholder | Reserves the GUI front-end package alongside `omnissh-cli` so both front ends build on `omnissh-app` without another workspace restructure later. |
+| 2026-12-23 | Interactive shell uses russh session channels with crossterm for local terminal raw mode, key events, and resizing | russh already provides channel, PTY, and shell messages; crossterm handles console specifics on Windows and Unix without unsafe code in first-party crates. |
 
 ## Open questions
 

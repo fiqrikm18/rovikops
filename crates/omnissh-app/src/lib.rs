@@ -100,7 +100,7 @@ impl fmt::Debug for ConnectOptions {
     }
 }
 
-/// Connect to an SSH target using the provided options.
+/// Connect to an SSH target and run an interactive shell using the provided options.
 pub async fn connect(options: ConnectOptions) -> Result<()> {
     let mut omni_conf = Config::from_target(options.target);
     if let Some(password) = options.password {
@@ -112,7 +112,11 @@ pub async fn connect(options: ConnectOptions) -> Result<()> {
         omni_conf.set_authenticate_method(Some(method.into()));
     }
 
-    Session::connect(omni_conf, options.keyboard_interactive_handler).await?;
+    let mut session = Session::connect(omni_conf, options.keyboard_interactive_handler).await?;
+    let shell_result = session.shell().await;
+    let close_result = session.close().await;
+    shell_result?;
+    close_result?;
 
     Ok(())
 }

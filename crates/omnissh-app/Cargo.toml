@@ -15,6 +15,7 @@ tokio = { workspace = true }
 sha1 = { workspace = true }
 hmac = { workspace = true }
 data-encoding = { workspace = true }
+crossterm = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
