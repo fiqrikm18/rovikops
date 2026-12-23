@@ -1,27 +1,37 @@
-//! Application services that connect the core domain model to clients.
+//! SSH integration for Rovik.
 //!
-//! The app layer owns session lifecycle, configuration, and the registry
-//! that maps a host or cluster to the provider able to reach it. Clients
-//! call this layer and nothing below it, which keeps protocol details out
-//! of the command line, TUI, and GUI front ends.
-//!
-//! Modules planned here:
-//!
-//! - `config`: loading and validating user configuration
-//! - `registry`: provider lookup by target kind
-//! - `session`: connect, reconnect, and teardown for a remote target
+//! Owns SSH connection options, host-key verification, authentication, and
+//! interactive shell sessions. Front ends call this crate through [`connect`].
+//! Shared vocabulary lives in `rovik-core`.
 
 mod client;
 mod config;
+mod error;
 mod known_hosts;
 mod session;
 
+pub use error::{Error, Result};
+
 use crate::config::Config;
 use crate::session::Session;
-use omnissh_core::Result;
+use rovik_core::{Capability, Provider};
 use std::fmt;
 use std::io;
 use std::sync::Arc;
+
+/// Provider metadata for the SSH integration.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SshProvider;
+
+impl Provider for SshProvider {
+    fn id(&self) -> &'static str {
+        "ssh"
+    }
+
+    fn capabilities(&self) -> &'static [Capability] {
+        &[Capability::Shell]
+    }
+}
 
 /// Authentication method forced for an SSH connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,5 +138,18 @@ impl From<AuthMethod> for russh::MethodKind {
             AuthMethod::Password => Self::Password,
             AuthMethod::KeyboardInteractive => Self::KeyboardInteractive,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_provider_reports_shell_capability() {
+        let provider = SshProvider;
+
+        assert_eq!(provider.id(), "ssh");
+        assert_eq!(provider.capabilities(), &[Capability::Shell]);
     }
 }

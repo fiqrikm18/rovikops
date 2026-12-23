@@ -1,12 +1,12 @@
-# omnissh
+# Rovik
 
-omnissh is a cross-platform remote operations client. It takes the
-Termius idea, one client for SSH servers, and goes further: servers,
-files, Kubernetes clusters, containers, and databases managed from one
-system, along with the workflows that tie them together.
+Rovik is a cross-platform remote operations client. One app manages SSH
+servers, files, Kubernetes clusters, containers, and databases, along with
+the workflows that tie them together.
 
-**Status: workspace scaffold.** The crate layout, toolchain, lints, and
-editor configuration are in place. No product code is implemented yet.
+Status: SSH authentication and an interactive remote shell work through
+`rovik-cli`. SFTP, Docker, Kubernetes, and other integrations will land as
+separate crates. The GUI is still a placeholder.
 
 ## Requirements
 
@@ -25,11 +25,11 @@ editor configuration are in place. No product code is implemented yet.
 ## Quickstart
 
 ```sh
-cargo run -p omnissh-cli   # or: make run
-cargo run -p omnissh-gui   # placeholder GUI binary
-cargo test --workspace     # or: make test
-make lint                  # clippy with warnings denied
-make help                  # every target
+cargo run -p rovik-cli    # or: make run
+cargo run -p rovik-gui    # placeholder GUI binary
+cargo test --workspace    # or: make test
+make lint                 # clippy with warnings denied
+make help                 # every target
 ```
 
 ## Editor support
@@ -40,8 +40,8 @@ it up without extra setup:
 - **VS Code / VSCodium / Trae.** Open the folder and accept the extensions in
   `.vscode/extensions.json`. Build, test, and lint tasks ship in
   `.vscode/tasks.json`. `.vscode/launch.json` holds launch configurations
-  for both binaries: `Debug omnissh-cli (omnissh)` and `Debug omnissh-gui`.
-  Pick one in the Run and Debug drop-down; CodeLLDB builds that binary
+  for both binaries: `Debug rovik-cli (rovik)` and `Debug rovik-gui`.
+  Pick one in the Run and Debug drop-down. CodeLLDB builds that binary
   through Cargo before launching it.
 - **Neovim / LazyVim.** Enable the Rust extra (`LazyExtras` then
   `lang.rust`). rust-analyzer reads `rust-toolchain.toml` and the
@@ -54,7 +54,7 @@ it up without extra setup:
 - **RustRover / IntelliJ.** Open the folder as a Cargo project. The IDE
   discovers the workspace and toolchain from `Cargo.toml`, and shared Cargo
   run configurations for both binaries live in `.idea/runConfigurations/`.
-  Select `Run omnissh-cli` or `Run omnissh-gui` in the run configuration
+  Select `Run rovik-cli` or `Run rovik-gui` in the run configuration
   list. Other `.idea/` state stays local and ignored.
 - **OpenCode.** Project skills live in `.opencode/skills/`:
   `brainstorming` before design work, `antislop` for prose.
@@ -79,16 +79,19 @@ same no matter which editor produced the code.
 
 ```text
 crates/
-  omnissh-core    domain model and provider contracts
-  omnissh-app     config, sessions, and the provider registry
-  omnissh-cli     command line front end (binary: omnissh)
-  omnissh-gui     GUI front end placeholder (binary: omnissh-gui)
+  rovik-core    shared errors, provider contract, and capabilities
+  rovik-ssh     SSH integration: config, host keys, auth, and shell
+  rovik-cli     command line front end (binary: rovik)
+  rovik-gui     GUI front end placeholder (binary: rovik-gui)
 docs/
   ARCHITECTURE.md vision, layering rules, decisions
 ```
 
-Dependency direction is `front ends → omnissh-app → omnissh-core`.
-Read `docs/ARCHITECTURE.md` before adding crates or dependencies.
+Dependency direction is `front ends → integration crates → rovik-core`.
+Each integration gets its own crate. Adding SFTP, Docker, or Kubernetes
+means adding `rovik-sftp`, `rovik-docker`, or `rovik-kubernetes` next to
+`rovik-ssh`. Read `docs/ARCHITECTURE.md` before adding crates or
+dependencies.
 
 ## Contributing
 

@@ -1,8 +1,8 @@
 use crate::client::SSHClient;
 use crate::config::Config;
+use crate::error::{Error, Result};
 use crate::{AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use omnissh_core::{Error, Result};
 use russh::client::{AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::{PrivateKeyWithHashAlg, load_openssh_certificate, load_secret_key};
@@ -189,7 +189,7 @@ fn spawn_input_thread() -> Result<(mpsc::UnboundedReceiver<LocalEvent>, Terminal
     let thread_stop = Arc::clone(&stop);
 
     let thread = std::thread::Builder::new()
-        .name(String::from("omnissh-terminal-input"))
+        .name(String::from("rovik-terminal-input"))
         .spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match crossterm::event::poll(Duration::from_millis(50)) {

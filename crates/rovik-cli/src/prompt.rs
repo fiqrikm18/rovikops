@@ -1,4 +1,4 @@
-use omnissh_app::{AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler};
+use rovik_ssh::{AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler};
 use std::io::{self, Write};
 use std::sync::Arc;
 

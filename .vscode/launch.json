@@ -4,9 +4,9 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Debug omnissh-cli (omnissh)",
+      "name": "Debug rovik-cli (rovik)",
       "cargo": {
-        "args": ["build", "--package", "omnissh-cli", "--bin", "omnissh"]
+        "args": ["build", "--package", "rovik-cli", "--bin", "rovik"]
       },
       "cwd": "${workspaceFolder}",
       "sourceLanguages": ["rust"]
@@ -14,9 +14,9 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Debug omnissh-gui",
+      "name": "Debug rovik-gui",
       "cargo": {
-        "args": ["build", "--package", "omnissh-gui", "--bin", "omnissh-gui"]
+        "args": ["build", "--package", "rovik-gui", "--bin", "rovik-gui"]
       },
       "cwd": "${workspaceFolder}",
       "sourceLanguages": ["rust"]

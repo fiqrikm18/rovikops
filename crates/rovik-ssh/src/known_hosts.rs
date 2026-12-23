@@ -4,9 +4,9 @@
 //! entries are matched against the host the client dialed. Verification
 //! fails closed: a host with no matching trusted entry is rejected.
 
+use crate::error::{Error, Result};
 use data_encoding::BASE64_MIME;
 use hmac::{Hmac, KeyInit, Mac};
-use omnissh_core::{Error, Result};
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::ssh_key::{Fingerprint, HashAlg};
 use russh::keys::{Certificate, PublicKey, PublicKeyOrCertificate};
@@ -17,8 +17,8 @@ use std::path::Path;
 /// at `path`.
 ///
 /// A missing file means no host is known, so the request fails as
-/// [`Error::UnknownHostKey`]. Any other file error is returned as
-/// [`Error::Remote`].
+/// [`Error::UnknownHostKey`]. Any other file error is returned as a remote
+/// error.
 pub(crate) async fn verify_server_key(
     host: &str,
     port: u16,

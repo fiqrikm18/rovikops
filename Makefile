@@ -1,19 +1,19 @@
-# omnissh build automation.
+# Rovik build automation.
 #
 # Every target wraps a plain cargo command, so the same steps work in an
 # IDE task, in CI, and from a terminal. On Windows install make with
 # scoop or choco; without make, run the cargo commands directly.
 
 CARGO ?= cargo
-CLI := omnissh-cli
+CLI := rovik-cli
 
 .PHONY: help setup build run check lint fmt fmt-check test doc ci clean
 
 help:
-	@echo "omnissh targets:"
+	@echo "Rovik targets:"
 	@echo "  setup      install the toolchain pinned in rust-toolchain.toml"
 	@echo "  build      build every crate"
-	@echo "  run        run the omnissh CLI"
+	@echo "  run        run the Rovik CLI"
 	@echo "  check      type-check every crate, tests included"
 	@echo "  lint       clippy with warnings denied"
 	@echo "  fmt        format all code"

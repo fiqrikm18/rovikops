@@ -13,7 +13,7 @@ pub(crate) enum AuthMethod {
     KeyboardInteractive,
 }
 
-impl From<AuthMethod> for omnissh_app::AuthMethod {
+impl From<AuthMethod> for rovik_ssh::AuthMethod {
     fn from(method: AuthMethod) -> Self {
         match method {
             AuthMethod::PublicKey => Self::PublicKey,
@@ -24,7 +24,13 @@ impl From<AuthMethod> for omnissh_app::AuthMethod {
 }
 
 #[derive(Parser, Debug)]
-#[command(version, about, long_about = None, arg_required_else_help = true)]
+#[command(
+    name = "rovik",
+    version,
+    about,
+    long_about = None,
+    arg_required_else_help = true
+)]
 pub(crate) struct Cli {
     /// Target connection in `<user>@<host>:<port>` form.
     #[arg(required_unless_present = "host")]
@@ -177,7 +183,7 @@ mod tests {
 
     #[test]
     fn uses_positional_target_as_is() {
-        let cli = parse(&["omnissh", "user@example.com:2222"]);
+        let cli = parse(&["rovik", "user@example.com:2222"]);
 
         assert_eq!(
             cli.resolve_target().expect("target resolves"),
@@ -188,7 +194,7 @@ mod tests {
     #[test]
     fn builds_target_from_flags() {
         let cli = parse(&[
-            "omnissh",
+            "rovik",
             "--host",
             "example.com",
             "--port",
@@ -205,7 +211,7 @@ mod tests {
 
     #[test]
     fn builds_target_from_host_only() {
-        let cli = parse(&["omnissh", "--host", "example.com"]);
+        let cli = parse(&["rovik", "--host", "example.com"]);
 
         assert_eq!(
             cli.resolve_target().expect("target resolves"),
@@ -216,14 +222,13 @@ mod tests {
     #[test]
     fn rejects_target_and_host_together() {
         assert!(
-            Cli::try_parse_from(["omnissh", "user@example.com:22", "--host", "example.com"])
-                .is_err()
+            Cli::try_parse_from(["rovik", "user@example.com:22", "--host", "example.com"]).is_err()
         );
     }
 
     #[test]
     fn shows_help_when_no_arguments_are_given() {
-        let err = Cli::try_parse_from(["omnissh"]).expect_err("missing args show help");
+        let err = Cli::try_parse_from(["rovik"]).expect_err("missing args show help");
 
         assert_eq!(
             err.kind(),
@@ -234,7 +239,7 @@ mod tests {
     #[test]
     fn parses_authentication_flags() {
         let cli = parse(&[
-            "omnissh",
+            "rovik",
             "user@example.com",
             "--key-path",
             "id_ed25519",
@@ -248,8 +253,8 @@ mod tests {
         assert_eq!(cli.openssh_cert_path(), Some("id_ed25519-cert.pub"));
         assert_eq!(cli.auth_method(), Some(AuthMethod::PublicKey));
         assert_eq!(
-            omnissh_app::AuthMethod::from(cli.auth_method().expect("auth method present")),
-            omnissh_app::AuthMethod::PublicKey
+            rovik_ssh::AuthMethod::from(cli.auth_method().expect("auth method present")),
+            rovik_ssh::AuthMethod::PublicKey
         );
     }
 
@@ -257,7 +262,7 @@ mod tests {
     fn certificate_path_requires_key_path() {
         assert!(
             Cli::try_parse_from([
-                "omnissh",
+                "rovik",
                 "user@example.com",
                 "--openssh-cert-path",
                 "id_ed25519-cert.pub",
@@ -269,7 +274,7 @@ mod tests {
     #[test]
     fn parses_keyboard_interactive_auth_method() {
         let cli = parse(&[
-            "omnissh",
+            "rovik",
             "user@example.com",
             "--auth-method",
             "keyboard-interactive",
@@ -277,14 +282,14 @@ mod tests {
 
         assert_eq!(cli.auth_method(), Some(AuthMethod::KeyboardInteractive));
         assert_eq!(
-            omnissh_app::AuthMethod::from(cli.auth_method().expect("auth method present")),
-            omnissh_app::AuthMethod::KeyboardInteractive
+            rovik_ssh::AuthMethod::from(cli.auth_method().expect("auth method present")),
+            rovik_ssh::AuthMethod::KeyboardInteractive
         );
     }
 
     #[test]
     fn getters_and_setters_round_trip() {
-        let mut cli = parse(&["omnissh", "--host", "example.com"]);
+        let mut cli = parse(&["rovik", "--host", "example.com"]);
 
         cli.set_target(Some(String::from("user@example.com:2222")));
         cli.set_debug(true);

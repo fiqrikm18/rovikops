@@ -1,7 +1,7 @@
-//! Command line entry point for omnissh.
+//! Command line entry point for Rovik.
 //!
-//! Subcommands land here one protocol at a time. The binary stays a thin
-//! shell: parse arguments, call the app layer, render output, set exit
+//! Subcommands land here one integration at a time. The binary stays a thin
+//! shell: parse arguments, call integration crates, render output, set exit
 //! codes. Behavior lives in the library crates.
 
 mod cli;
@@ -21,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let password = cli.password().map(str::to_owned);
-    let options = omnissh_app::ConnectOptions {
+    let options = rovik_ssh::ConnectOptions {
         target,
         password: password.clone(),
         key_path: cli.key_path().map(str::to_owned),
@@ -30,7 +30,7 @@ async fn main() -> anyhow::Result<()> {
         keyboard_interactive_handler: Some(keyboard_interactive_handler(password)),
     };
 
-    omnissh_app::connect(options).await?;
+    rovik_ssh::connect(options).await?;
 
     Ok(())
 }

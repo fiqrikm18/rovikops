@@ -1,5 +1,5 @@
 [package]
-name = "omnissh-cli"
+name = "rovik-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ workspace = true
 # The package keeps the -cli suffix so a future TUI or GUI package can
 # take the bare name; the shipped binary is what users type.
 [[bin]]
-name = "omnissh"
+name = "rovik"
 path = "src/main.rs"
 
 [dependencies]
@@ -19,4 +19,4 @@ anyhow = { workspace = true }
 clap = { workspace = true }
 rpassword = { workspace = true }
 
-omnissh-app = { path = "../omnissh-app" }
+rovik-ssh = { path = "../rovik-ssh" }

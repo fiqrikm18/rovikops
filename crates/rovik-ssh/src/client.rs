@@ -1,26 +1,24 @@
+use crate::error::Error;
 use crate::known_hosts::verify_server_key;
 use home::home_dir;
-use omnissh_core::Error;
 use russh::keys::PublicKeyOrCertificate;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(crate) struct SSHClient {
     host: String,
     port: u16,
     known_hosts_path: PathBuf,
-    batch_mode: bool,
 }
 
 /// Errors returned by [`SSHClient`]'s russh handler.
 ///
-/// Host-key failures stay typed as [`omnissh_core::Error`]; protocol
-/// failures keep russh's own type. The two conversions satisfy russh's
-/// handler bound and let session setup surface either through the core
-/// error.
+/// Host-key failures stay typed as [`Error`]; protocol failures keep russh's
+/// own type. The two conversions satisfy russh's handler bound and let
+/// session setup surface either through the SSH error.
 #[derive(Debug)]
 pub(crate) enum HandlerError {
     /// Host-key verification failed.
-    Core(Error),
+    Ssh(Error),
     /// The SSH protocol or transport failed.
     Russh(russh::Error),
 }
@@ -34,7 +32,7 @@ impl From<russh::Error> for HandlerError {
 impl From<HandlerError> for Error {
     fn from(error: HandlerError) -> Self {
         match error {
-            HandlerError::Core(error) => error,
+            HandlerError::Ssh(error) => error,
             HandlerError::Russh(error) => Error::remote("connect", error),
         }
     }
@@ -43,7 +41,7 @@ impl From<HandlerError> for Error {
 impl std::fmt::Display for HandlerError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Core(error) => std::fmt::Display::fmt(error, formatter),
+            Self::Ssh(error) => std::fmt::Display::fmt(error, formatter),
             Self::Russh(error) => std::fmt::Display::fmt(error, formatter),
         }
     }
@@ -52,7 +50,7 @@ impl std::fmt::Display for HandlerError {
 impl std::error::Error for HandlerError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Core(error) => Some(error),
+            Self::Ssh(error) => Some(error),
             Self::Russh(error) => Some(error),
         }
     }
@@ -73,12 +71,12 @@ impl russh::client::Handler for SSHClient {
         )
         .await
         .map(|()| true)
-        .map_err(HandlerError::Core)
+        .map_err(HandlerError::Ssh)
     }
 }
 
 impl SSHClient {
-    pub fn new(host: String, port: u16) -> omnissh_core::Result<Self> {
+    pub fn new(host: String, port: u16) -> crate::Result<Self> {
         let home = home_dir().ok_or_else(|| {
             Error::remote(
                 "resolve home directory",
@@ -90,19 +88,6 @@ impl SSHClient {
             host,
             port,
             known_hosts_path: home.join(".ssh").join("known_hosts"),
-            batch_mode: true,
         })
-    }
-
-    pub fn set_batch_mode(&mut self, mode: bool) {
-        self.batch_mode = mode;
-    }
-
-    pub fn known_hosts_path(&self) -> &Path {
-        &self.known_hosts_path
-    }
-
-    pub fn batch_mode(&self) -> bool {
-        self.batch_mode
     }
 }

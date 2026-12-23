@@ -1,12 +1,12 @@
 [
   {
-    "label": "Run omnissh-cli (omnissh)",
+    "label": "Run rovik-cli (rovik)",
     "command": "cargo",
-    "args": ["run", "--package", "omnissh-cli", "--bin", "omnissh"]
+    "args": ["run", "--package", "rovik-cli", "--bin", "rovik"]
   },
   {
-    "label": "Run omnissh-gui",
+    "label": "Run rovik-gui",
     "command": "cargo",
-    "args": ["run", "--package", "omnissh-gui", "--bin", "omnissh-gui"]
+    "args": ["run", "--package", "rovik-gui", "--bin", "rovik-gui"]
   }
 ]

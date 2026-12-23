@@ -1,12 +1,11 @@
 [package]
-name = "omnissh-gui"
+name = "rovik-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
-[dependencies]
-gpui = { workspace = true }
-gpui_platform = { workspace = true }
-
 [lints]
 workspace = true
+
+[dependencies]
+thiserror = { workspace = true }

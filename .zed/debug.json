@@ -1,22 +1,22 @@
 [
   {
-    "label": "Debug omnissh-cli (omnissh)",
+    "label": "Debug rovik-cli (rovik)",
     "adapter": "CodeLLDB",
     "request": "launch",
     "sourceLanguages": ["rust"],
     "build": {
       "command": "cargo",
-      "args": ["build", "--package", "omnissh-cli", "--bin", "omnissh"]
+      "args": ["build", "--package", "rovik-cli", "--bin", "rovik"]
     }
   },
   {
-    "label": "Debug omnissh-gui",
+    "label": "Debug rovik-gui",
     "adapter": "CodeLLDB",
     "request": "launch",
     "sourceLanguages": ["rust"],
     "build": {
       "command": "cargo",
-      "args": ["build", "--package", "omnissh-gui", "--bin", "omnissh-gui"]
+      "args": ["build", "--package", "rovik-gui", "--bin", "rovik-gui"]
     }
   }
 ]

@@ -1,25 +1,17 @@
-//! The crate-wide error type and result alias.
+//! SSH integration error type.
 
-/// Errors from omnissh domain operations.
+use rovik_core::Error as CoreError;
+
+/// Errors from SSH operations.
 ///
-/// Variants stay transport-agnostic. Protocol crates map their own error
-/// types into [`Error::Remote`] so callers match on domain categories
-/// without depending on any single protocol. Host-key trust failures are
-/// first-class variants so callers can tell an unknown host from a
-/// changed, revoked, or badly certified key without parsing protocol
-/// errors.
+/// Remote transport and protocol failures wrap [`rovik_core::Error`]. Host-key
+/// trust failures stay typed here so SSH callers can tell an unknown host from
+/// a changed, revoked, or badly certified key without parsing protocol errors.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// A remote operation failed.
-    #[error("{context}: {source}")]
-    Remote {
-        /// The operation that failed, for example "connect".
-        context: String,
-        /// The original protocol error, kept so the full chain survives
-        /// into logs and user-facing output.
-        #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
-    },
+    #[error(transparent)]
+    Core(#[from] CoreError),
 
     /// The server presented a key that is not recorded for this host.
     #[error("unknown host key for {host}:{port}")]
@@ -71,14 +63,11 @@ impl Error {
         C: Into<String>,
         S: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        Self::Remote {
-            context: context.into(),
-            source: source.into(),
-        }
+        Self::Core(CoreError::remote(context, source))
     }
 }
 
-/// The result type for omnissh domain operations.
+/// The result type for SSH operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(test)]

@@ -1,10 +1,11 @@
-# Contributing to omnissh
+# Contributing to Rovik
 
 ## State of the repository
 
-This is a workspace scaffold: tooling, lints, and editor configuration
-are in place, and no product code exists yet. Read
-`docs/ARCHITECTURE.md` before adding crates, dependencies, or protocols.
+`rovik-ssh` provides SSH authentication and an interactive remote shell
+through `rovik-cli`. Shared errors and provider metadata live in
+`rovik-core`. Read `docs/ARCHITECTURE.md` before adding crates,
+dependencies, or protocols.
 
 ## Commands
 
@@ -19,8 +20,11 @@ The `make` targets wrap these. `make help` lists them.
 
 ## Rules
 
-- Layering: front ends (`omnissh-cli`, `omnissh-gui`) → `omnissh-app`
-  → `omnissh-core`. Lower layers never depend on higher ones.
+- Layering: front ends (`rovik-cli`, `rovik-gui`) → integration crates
+  (`rovik-ssh`, future `rovik-sftp`, `rovik-docker`, `rovik-kubernetes`)
+  → `rovik-core`. Lower layers never depend on higher ones.
+- Each new integration gets its own crate. Shared domain types and
+  contracts belong in `rovik-core`.
 - `unsafe_code` is denied and `missing_docs` warns on every public item.
 - Clippy warnings fail CI. Fix the code instead of silencing the lint,
   unless the lint is genuinely wrong and the reason is written down.
