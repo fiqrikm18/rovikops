@@ -1,10 +1,14 @@
+use russh::MethodKind;
+
 pub(crate) struct Config {
     user: String,
     host: String,
     port: u16,
+    password: Option<String>,
 
     key_path: Option<String>,
     openssh_cert_path: Option<String>,
+    authenticate_method: Option<MethodKind>,
 }
 
 impl Config {
@@ -14,8 +18,10 @@ impl Config {
                 user: String::from("root"),
                 host: String::from("127.0.0.1"),
                 port: 22,
+                password: None,
                 key_path: None,
                 openssh_cert_path: None,
+                authenticate_method: None,
             };
         }
 
@@ -47,17 +53,11 @@ impl Config {
             user,
             host,
             port,
+            password: None,
             key_path: None,
             openssh_cert_path: None,
+            authenticate_method: None,
         }
-    }
-
-    pub fn set_key_path(&mut self, key_path: Option<String>) {
-        self.key_path = key_path;
-    }
-
-    pub fn set_openssh_cert_path(&mut self, openssh_cert_path: Option<String>) {
-        self.openssh_cert_path = openssh_cert_path;
     }
 
     pub fn to_socket_addrs(&self) -> (String, u16) {
@@ -76,8 +76,36 @@ impl Config {
         &self.user
     }
 
+    pub fn set_password(&mut self, password: String) {
+        self.password = Some(password);
+    }
+
+    pub fn password(&self) -> Option<&str> {
+        self.password.as_deref()
+    }
+
+    pub fn set_openssh_cert_path(&mut self, openssh_cert_path: Option<String>) {
+        self.openssh_cert_path = openssh_cert_path;
+    }
+
     pub fn openssh_cert_path(&self) -> Option<&str> {
         self.openssh_cert_path.as_deref()
+    }
+
+    pub fn set_key_path(&mut self, key_path: Option<String>) {
+        self.key_path = key_path;
+    }
+
+    pub fn key_path(&self) -> Option<&String> {
+        self.key_path.as_ref()
+    }
+
+    pub fn set_authenticate_method(&mut self, method: Option<MethodKind>) {
+        self.authenticate_method = method;
+    }
+
+    pub fn authenticate_method(&self) -> Option<MethodKind> {
+        self.authenticate_method
     }
 }
 

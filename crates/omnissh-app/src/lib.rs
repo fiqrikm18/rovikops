@@ -20,9 +20,16 @@ use crate::config::Config;
 use crate::session::Session;
 use omnissh_core::Result;
 
-/// connect create new connection for omni ssh client
-pub async fn connect(target: String) -> Result<()> {
-    let omni_conf = Config::from_target(target);
+/// Connect to an SSH target.
+///
+/// `target` is in `<user>@<host>:<port>` form. `password` is optional so
+/// callers can authenticate with a key or certificate instead.
+pub async fn connect(target: String, password: Option<String>) -> Result<()> {
+    let mut omni_conf = Config::from_target(target);
+    if let Some(password) = password {
+        omni_conf.set_password(password);
+    }
+
     Session::connect(omni_conf).await?;
 
     Ok(())

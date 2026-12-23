@@ -18,16 +18,15 @@ missing_docs = "warn"
 dbg_macro = "deny"
 
 [workspace.dependencies]
-# Explicit crypto backend. aws-lc-rs needs NASM or the prebuilt-nasm
-# fallback on Windows x86-64, configured in .cargo/config.toml.
 russh = { version = "0.66.2", features = ["aws-lc-rs"] }
 thiserror = "2.0.21"
 tokio = { version = "1", features = ["full"] }
 anyhow = "1.0.105"
 home = "0.5.12"
-# Hashed known_hosts entries use HMAC-SHA1, the same crates russh already
-# compiles in through its default `hash-sha1` feature.
 sha1 = "0.11"
 hmac = "0.13"
 data-encoding = "2.3"
 tempfile = "3"
+gpui = { version = "0.3.0" }
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+clap = { version = "4.6.10", features = ["derive"] }
