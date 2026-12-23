@@ -22,6 +22,15 @@ pub enum Error {
         port: u16,
     },
 
+    /// The user declined to trust a server key missing from `known_hosts`.
+    #[error("host key for {host}:{port} was not accepted")]
+    HostKeyRejected {
+        /// Host name or address the client connected to.
+        host: String,
+        /// TCP port the client connected to.
+        port: u16,
+    },
+
     /// The server presented a different key than the one recorded for this host.
     #[error("host key for {host}:{port} changed since it was recorded (known_hosts line {line})")]
     HostKeyChanged {

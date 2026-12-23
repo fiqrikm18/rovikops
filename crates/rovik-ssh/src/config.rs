@@ -96,8 +96,8 @@ impl Config {
         self.key_path = key_path;
     }
 
-    pub fn key_path(&self) -> Option<&String> {
-        self.key_path.as_ref()
+    pub fn key_path(&self) -> Option<&str> {
+        self.key_path.as_deref()
     }
 
     pub fn set_authenticate_method(&mut self, method: Option<MethodKind>) {

@@ -88,6 +88,7 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-23 | Interactive shell uses russh session channels with crossterm for local terminal raw mode, key events, and resizing | russh already provides channel, PTY, and shell messages; crossterm handles console specifics on Windows and Unix without unsafe code in first-party crates. |
 | 2026-12-23 | Rename the project to Rovik and give each integration its own crate | SFTP, Docker, Kubernetes, and later providers land as `rovik-sftp`, `rovik-docker`, and `rovik-kubernetes` instead of growing one app crate. `rovik-ssh` replaces `omnissh-app`, and `rovik-core` holds shared errors plus the `Provider` contract and capabilities. |
 | 2026-12-23 | Move SSH host-key errors from core into `rovik-ssh` | Host keys and certificates belong to SSH. Keeping them in core would force Docker or Kubernetes integrations to carry SSH vocabulary. |
+| 2026-12-23 | First-run credential prompts and unknown-host approval use callbacks on `ConnectOptions` | Keeps `rovik-ssh` free of terminal assumptions. Callers without handlers keep fail-closed host-key rejection and skip prompting. |
 
 ## Open questions
 

@@ -1,5 +1,6 @@
+use crate::HostKeyConfirmationHandler;
 use crate::error::Error;
-use crate::known_hosts::verify_server_key;
+use crate::known_hosts::verify_or_confirm_server_key;
 use home::home_dir;
 use russh::keys::PublicKeyOrCertificate;
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ pub(crate) struct SSHClient {
     host: String,
     port: u16,
     known_hosts_path: PathBuf,
+    host_key_confirmation_handler: Option<HostKeyConfirmationHandler>,
 }
 
 /// Errors returned by [`SSHClient`]'s russh handler.
@@ -63,11 +65,12 @@ impl russh::client::Handler for SSHClient {
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
-        verify_server_key(
+        verify_or_confirm_server_key(
             &self.host,
             self.port,
             server_public_key,
             &self.known_hosts_path,
+            self.host_key_confirmation_handler.as_ref(),
         )
         .await
         .map(|()| true)
@@ -76,7 +79,11 @@ impl russh::client::Handler for SSHClient {
 }
 
 impl SSHClient {
-    pub fn new(host: String, port: u16) -> crate::Result<Self> {
+    pub fn new(
+        host: String,
+        port: u16,
+        host_key_confirmation_handler: Option<HostKeyConfirmationHandler>,
+    ) -> crate::Result<Self> {
         let home = home_dir().ok_or_else(|| {
             Error::remote(
                 "resolve home directory",
@@ -88,6 +95,7 @@ impl SSHClient {
             host,
             port,
             known_hosts_path: home.join(".ssh").join("known_hosts"),
+            host_key_confirmation_handler,
         })
     }
 }

@@ -57,11 +57,11 @@ pub(crate) struct Cli {
     )]
     host: Option<String>,
 
-    /// Password for connection.
+    /// Password for connection; prompted when omitted and needed.
     #[arg(short = 'P', long)]
     password: Option<String>,
 
-    /// Path to the OpenSSH private key.
+    /// Path to the OpenSSH private key; omit to use ssh-agent and default keys.
     #[arg(short = 'k', long)]
     key_path: Option<String>,
 

@@ -5,6 +5,7 @@
 //! fails closed: a host with no matching trusted entry is rejected.
 
 use crate::error::{Error, Result};
+use crate::{HostKeyConfirmationHandler, UnknownHostKey};
 use data_encoding::BASE64_MIME;
 use hmac::{Hmac, KeyInit, Mac};
 use russh::keys::ssh_key::certificate::CertType;
@@ -12,6 +13,8 @@ use russh::keys::ssh_key::{Fingerprint, HashAlg};
 use russh::keys::{Certificate, PublicKey, PublicKeyOrCertificate};
 use sha1::Sha1;
 use std::path::Path;
+use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 
 /// Verify `server_key` for `host` and `port` against the `known_hosts` file
 /// at `path`.
@@ -32,6 +35,99 @@ pub(crate) async fn verify_server_key(
     };
 
     verify_entries(host, port, server_key, &parse_known_hosts(&contents))
+}
+
+/// Verify `server_key`, offering an unknown plain key to `confirmation_handler`.
+///
+/// Only [`Error::UnknownHostKey`] from a plain key reaches the handler.
+/// Approval appends the key at `path`; refusal returns
+/// [`Error::HostKeyRejected`] without writing. A `None` handler keeps the
+/// fail-closed [`Error::UnknownHostKey`] result.
+pub(crate) async fn verify_or_confirm_server_key(
+    host: &str,
+    port: u16,
+    server_key: &PublicKeyOrCertificate,
+    path: &Path,
+    confirmation_handler: Option<&HostKeyConfirmationHandler>,
+) -> Result<()> {
+    let error = match verify_server_key(host, port, server_key, path).await {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    let Error::UnknownHostKey { host, port } = error else {
+        return Err(error);
+    };
+    let Some(handler) = confirmation_handler else {
+        return Err(Error::UnknownHostKey { host, port });
+    };
+    let PublicKeyOrCertificate::PublicKey { key, .. } = server_key else {
+        return Err(Error::UnknownHostKey { host, port });
+    };
+
+    let details = UnknownHostKey {
+        host: host.clone(),
+        port,
+        algorithm: key.algorithm().to_string(),
+        fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+    };
+    let handler = Arc::clone(handler);
+    let approved = tokio::task::spawn_blocking(move || handler(&details))
+        .await
+        .map_err(|err| Error::remote("confirm host key", err))?
+        .map_err(|err| Error::remote("confirm host key", err))?;
+
+    if !approved {
+        return Err(Error::HostKeyRejected { host, port });
+    }
+
+    append_known_host(&host, port, key, path).await
+}
+
+/// Append a plain server key entry for `host` and `port` to `known_hosts`.
+///
+/// Creates the parent directory when missing and adds a separating newline
+/// if the file does not end with one.
+pub(crate) async fn append_known_host(
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    path: &Path,
+) -> Result<()> {
+    let encoded = key
+        .to_openssh()
+        .map_err(|err| Error::remote("encode host key", err))?;
+    let line = format!("{} {encoded}\n", host_key(host, port));
+
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|err| Error::remote("create known_hosts directory", err))?;
+    }
+    let existing = match tokio::fs::read(path).await {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(Error::remote("read known_hosts", error)),
+    };
+    let needs_newline = !existing.is_empty() && !existing.ends_with(b"\n");
+
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .await
+        .map_err(|err| Error::remote("open known_hosts", err))?;
+    if needs_newline {
+        file.write_all(b"\n")
+            .await
+            .map_err(|err| Error::remote("write known_hosts", err))?;
+    }
+    file.write_all(line.as_bytes())
+        .await
+        .map_err(|err| Error::remote("write known_hosts", err))?;
+    file.flush()
+        .await
+        .map_err(|err| Error::remote("flush known_hosts", err))?;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +391,8 @@ mod tests {
     use russh::keys::ssh_key::certificate::Builder;
     use russh::keys::{Algorithm, PrivateKey};
     use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
 
     fn generate_key() -> PrivateKey {
@@ -696,6 +794,176 @@ mod tests {
         .await;
 
         assert!(matches!(result, Err(Error::UnknownHostKey { .. })));
+    }
+
+    #[tokio::test]
+    async fn confirms_unknown_plain_key_and_appends_after_approval() {
+        let host_key = public_key(&generate_key());
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join(".ssh").join("known_hosts");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let handler: HostKeyConfirmationHandler = {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |details| {
+                seen.lock().expect("prompt log lock").push(details.clone());
+                Ok(true)
+            })
+        };
+
+        let result = verify_or_confirm_server_key(
+            "example.com",
+            2222,
+            &PublicKeyOrCertificate::from(host_key.clone()),
+            &path,
+            Some(&handler),
+        )
+        .await;
+
+        result.expect("approved host key is accepted");
+        {
+            let seen = seen.lock().expect("prompt log lock");
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].host, "example.com");
+            assert_eq!(seen[0].port, 2222);
+            assert_eq!(seen[0].algorithm, "ssh-ed25519");
+            assert_eq!(
+                seen[0].fingerprint,
+                host_key.fingerprint(HashAlg::Sha256).to_string()
+            );
+            assert!(seen[0].fingerprint.starts_with("SHA256:"));
+        }
+
+        let contents = std::fs::read_to_string(&path).expect("known_hosts written");
+        assert_eq!(
+            contents,
+            format!(
+                "[example.com]:2222 {}\n",
+                host_key.to_openssh().expect("key encodes")
+            )
+        );
+
+        let verified = verify_server_key(
+            "example.com",
+            2222,
+            &PublicKeyOrCertificate::from(host_key),
+            &path,
+        )
+        .await;
+        assert!(verified.is_ok());
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_plain_key_when_confirmation_declined() {
+        let host_key = public_key(&generate_key());
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("known_hosts");
+        let handler: HostKeyConfirmationHandler = Arc::new(|_| Ok(false));
+
+        let result = verify_or_confirm_server_key(
+            "example.com",
+            22,
+            &PublicKeyOrCertificate::from(host_key),
+            &path,
+            Some(&handler),
+        )
+        .await;
+
+        assert!(matches!(result, Err(Error::HostKeyRejected { .. })));
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn keeps_unknown_key_rejected_without_confirmation_handler() {
+        let host_key = public_key(&generate_key());
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("known_hosts");
+
+        let result = verify_or_confirm_server_key(
+            "example.com",
+            22,
+            &PublicKeyOrCertificate::from(host_key),
+            &path,
+            None,
+        )
+        .await;
+
+        assert!(matches!(result, Err(Error::UnknownHostKey { .. })));
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn does_not_prompt_for_changed_or_revoked_keys() {
+        let host_key = public_key(&generate_key());
+        let recorded_key = public_key(&generate_key());
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("known_hosts");
+        std::fs::write(
+            &path,
+            format!("{}\n", key_line("example.com", &recorded_key)),
+        )
+        .expect("known_hosts writes");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler: HostKeyConfirmationHandler = {
+            let calls = Arc::clone(&calls);
+            Arc::new(move |_| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(true)
+            })
+        };
+
+        let changed = verify_or_confirm_server_key(
+            "example.com",
+            22,
+            &PublicKeyOrCertificate::from(host_key.clone()),
+            &path,
+            Some(&handler),
+        )
+        .await;
+        assert!(matches!(changed, Err(Error::HostKeyChanged { .. })));
+
+        std::fs::write(&path, format!("{}\n", revoked_line("*", &host_key)))
+            .expect("known_hosts writes");
+        let revoked = verify_or_confirm_server_key(
+            "example.com",
+            22,
+            &PublicKeyOrCertificate::from(host_key),
+            &path,
+            Some(&handler),
+        )
+        .await;
+        assert!(matches!(revoked, Err(Error::HostKeyRevoked { .. })));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn append_known_host_separates_entry_from_existing_content() {
+        let existing_key = public_key(&generate_key());
+        let host_key = public_key(&generate_key());
+        let (_directory, path) = known_hosts_file(&[key_line("other.example.com", &existing_key)]);
+
+        append_known_host("example.com", 22, &host_key, &path)
+            .await
+            .expect("host key appends");
+
+        let contents = std::fs::read_to_string(&path).expect("known_hosts reads");
+        assert_eq!(
+            contents,
+            format!(
+                "{}\nexample.com {}\n",
+                key_line("other.example.com", &existing_key),
+                host_key.to_openssh().expect("key encodes")
+            )
+        );
+        assert!(
+            verify_server_key(
+                "example.com",
+                22,
+                &PublicKeyOrCertificate::from(host_key),
+                &path,
+            )
+            .await
+            .is_ok()
+        );
     }
 
     #[test]

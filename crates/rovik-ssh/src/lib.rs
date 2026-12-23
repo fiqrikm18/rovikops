@@ -4,6 +4,7 @@
 //! interactive shell sessions. Front ends call this crate through [`connect`].
 //! Shared vocabulary lives in `rovik-core`.
 
+mod auth;
 mod client;
 mod config;
 mod error;
@@ -17,6 +18,7 @@ use crate::session::Session;
 use rovik_core::{Capability, Provider};
 use std::fmt;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 /// Provider metadata for the SSH integration.
@@ -72,22 +74,72 @@ pub struct KeyboardInteractiveChallenge {
 pub type KeyboardInteractiveHandler =
     Arc<dyn Fn(&KeyboardInteractiveChallenge) -> io::Result<Vec<String>> + Send + Sync>;
 
+/// Asks for an account password.
+///
+/// Receives the SSH user and host. The prompt runs on a blocking worker
+/// thread; returning an error aborts authentication.
+pub type PasswordPrompt = Arc<dyn Fn(&str, &str) -> io::Result<String> + Send + Sync>;
+
+/// Asks for the passphrase protecting an encrypted private key.
+///
+/// Receives the key file path. The prompt runs on a blocking worker thread;
+/// returning an error aborts authentication.
+pub type PassphrasePrompt = Arc<dyn Fn(&Path) -> io::Result<String> + Send + Sync>;
+
+/// Details of a server key that is not recorded in `known_hosts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownHostKey {
+    /// Host name or address the client connected to.
+    pub host: String,
+    /// TCP port the client connected to.
+    pub port: u16,
+    /// SSH key algorithm name, such as `ssh-ed25519`.
+    pub algorithm: String,
+    /// OpenSSH SHA256 fingerprint in `SHA256:<base64>` form.
+    pub fingerprint: String,
+}
+
+/// Decides whether to trust a server key missing from `known_hosts`.
+///
+/// Returning `Ok(true)` appends the key to `known_hosts` and continues. Any
+/// other result rejects the connection. The handler runs on a blocking worker
+/// thread.
+pub type HostKeyConfirmationHandler =
+    Arc<dyn Fn(&UnknownHostKey) -> io::Result<bool> + Send + Sync>;
+
+pub(crate) struct Prompts {
+    pub password: Option<PasswordPrompt>,
+    pub passphrase: Option<PassphrasePrompt>,
+    pub keyboard_interactive: Option<KeyboardInteractiveHandler>,
+    pub host_key_confirmation: Option<HostKeyConfirmationHandler>,
+}
+
 /// Connection parameters for [`connect`].
 #[derive(Clone)]
 pub struct ConnectOptions {
     /// Target in `<user>@<host>:<port>` form.
     pub target: String,
-    /// Account password for password authentication.
+    /// Account password for password authentication; prompt when absent.
     pub password: Option<String>,
-    /// Path to the OpenSSH private key.
+    /// Path to the OpenSSH private key. When set, public-key authentication
+    /// tries only this key. When `None`, ssh-agent identities are tried
+    /// followed by default identities under `~/.ssh` (`id_ed25519`,
+    /// `id_ecdsa`, `id_rsa`).
     pub key_path: Option<String>,
     /// Path to the OpenSSH user certificate used with `key_path`.
     pub openssh_cert_path: Option<String>,
     /// Authentication method to use; `None` tries public key, password,
     /// then keyboard-interactive when a handler is configured.
     pub authenticate_method: Option<AuthMethod>,
+    /// Prompt for an account password when `password` is not set.
+    pub password_prompt: Option<PasswordPrompt>,
+    /// Prompt for the passphrase protecting an encrypted private key.
+    pub passphrase_prompt: Option<PassphrasePrompt>,
     /// Handler for keyboard-interactive prompts; required to use that method.
     pub keyboard_interactive_handler: Option<KeyboardInteractiveHandler>,
+    /// Confirmation for a plain host key missing from `known_hosts`. Without
+    /// one, unknown hosts stay rejected with [`Error::UnknownHostKey`].
+    pub host_key_confirmation_handler: Option<HostKeyConfirmationHandler>,
 }
 
 impl fmt::Debug for ConnectOptions {
@@ -100,9 +152,24 @@ impl fmt::Debug for ConnectOptions {
             .field("openssh_cert_path", &self.openssh_cert_path)
             .field("authenticate_method", &self.authenticate_method)
             .field(
+                "password_prompt",
+                &self.password_prompt.as_ref().map(|_| "<handler>"),
+            )
+            .field(
+                "passphrase_prompt",
+                &self.passphrase_prompt.as_ref().map(|_| "<handler>"),
+            )
+            .field(
                 "keyboard_interactive_handler",
                 &self
                     .keyboard_interactive_handler
+                    .as_ref()
+                    .map(|_| "<handler>"),
+            )
+            .field(
+                "host_key_confirmation_handler",
+                &self
+                    .host_key_confirmation_handler
                     .as_ref()
                     .map(|_| "<handler>"),
             )
@@ -112,17 +179,23 @@ impl fmt::Debug for ConnectOptions {
 
 /// Connect to an SSH target and run an interactive shell using the provided options.
 pub async fn connect(options: ConnectOptions) -> Result<()> {
-    let mut omni_conf = Config::from_target(options.target);
-    if let Some(password) = options.password {
-        omni_conf.set_password(password);
+    let mut config = Config::from_target(options.target.clone());
+    if let Some(password) = &options.password {
+        config.set_password(password.clone());
     }
-    omni_conf.set_key_path(options.key_path);
-    omni_conf.set_openssh_cert_path(options.openssh_cert_path);
+    config.set_key_path(options.key_path.clone());
+    config.set_openssh_cert_path(options.openssh_cert_path.clone());
     if let Some(method) = options.authenticate_method {
-        omni_conf.set_authenticate_method(Some(method.into()));
+        config.set_authenticate_method(Some(method.into()));
     }
+    let prompts = Prompts {
+        password: options.password_prompt,
+        passphrase: options.passphrase_prompt,
+        keyboard_interactive: options.keyboard_interactive_handler,
+        host_key_confirmation: options.host_key_confirmation_handler,
+    };
 
-    let mut session = Session::connect(omni_conf, options.keyboard_interactive_handler).await?;
+    let mut session = Session::connect(config, prompts).await?;
     let shell_result = session.shell().await;
     let close_result = session.close().await;
     shell_result?;
@@ -151,5 +224,26 @@ mod tests {
 
         assert_eq!(provider.id(), "ssh");
         assert_eq!(provider.capabilities(), &[Capability::Shell]);
+    }
+
+    #[test]
+    fn connect_options_debug_redacts_secrets_and_handlers() {
+        let options = ConnectOptions {
+            target: String::from("alice@example.com:22"),
+            password: Some(String::from("secret-password")),
+            key_path: Some(String::from("id_ed25519")),
+            openssh_cert_path: None,
+            authenticate_method: Some(AuthMethod::Password),
+            password_prompt: Some(Arc::new(|_, _| Ok(String::from("secret")))),
+            passphrase_prompt: Some(Arc::new(|_| Ok(String::from("secret")))),
+            keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
+            host_key_confirmation_handler: Some(Arc::new(|_| Ok(false))),
+        };
+
+        let debug = format!("{options:?}");
+
+        assert!(debug.contains("<redacted>"));
+        assert!(debug.contains("<handler>"));
+        assert!(!debug.contains("secret-password"));
     }
 }

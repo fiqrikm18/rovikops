@@ -1,6 +1,55 @@
-use rovik_ssh::{AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler};
+use rovik_ssh::{
+    AuthPrompt, HostKeyConfirmationHandler, KeyboardInteractiveChallenge,
+    KeyboardInteractiveHandler, PassphrasePrompt, PasswordPrompt, UnknownHostKey,
+};
 use std::io::{self, Write};
 use std::sync::Arc;
+
+pub(crate) fn password_prompt() -> PasswordPrompt {
+    Arc::new(|user, host| {
+        let mut output = io::stderr().lock();
+        write!(output, "{user}@{host}'s password: ")?;
+        output.flush()?;
+        drop(output);
+        rpassword::read_password()
+    })
+}
+
+pub(crate) fn passphrase_prompt() -> PassphrasePrompt {
+    Arc::new(|path| {
+        let mut output = io::stderr().lock();
+        write!(output, "Enter passphrase for {}: ", path.display())?;
+        output.flush()?;
+        drop(output);
+        rpassword::read_password()
+    })
+}
+
+pub(crate) fn host_key_confirmation_handler() -> HostKeyConfirmationHandler {
+    Arc::new(confirm_unknown_host_key)
+}
+
+fn confirm_unknown_host_key(key: &UnknownHostKey) -> io::Result<bool> {
+    let mut output = io::stderr().lock();
+    write!(output, "{}", confirmation_text(key))?;
+    output.flush()?;
+    drop(output);
+
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(is_yes(&line))
+}
+
+fn confirmation_text(key: &UnknownHostKey) -> String {
+    format!(
+        "The authenticity of host '{}:{}' can't be established.\n{} key fingerprint is {}.\nContinue connecting (yes/no)? ",
+        key.host, key.port, key.algorithm, key.fingerprint
+    )
+}
+
+fn is_yes(input: &str) -> bool {
+    input.trim().eq_ignore_ascii_case("yes")
+}
 
 pub(crate) fn keyboard_interactive_handler(password: Option<String>) -> KeyboardInteractiveHandler {
     Arc::new(move |challenge| answer_challenge(challenge, password.as_deref()))
@@ -72,6 +121,30 @@ mod tests {
         AuthPrompt {
             prompt: text.to_owned(),
             echo,
+        }
+    }
+
+    #[test]
+    fn confirmation_text_shows_host_port_algorithm_and_fingerprint() {
+        let text = confirmation_text(&UnknownHostKey {
+            host: String::from("example.com"),
+            port: 2222,
+            algorithm: String::from("ssh-ed25519"),
+            fingerprint: String::from("SHA256:abc123"),
+        });
+
+        assert!(text.contains("example.com:2222"));
+        assert!(text.contains("ssh-ed25519"));
+        assert!(text.contains("SHA256:abc123"));
+        assert!(text.contains("(yes/no)"));
+    }
+
+    #[test]
+    fn only_explicit_yes_confirms_host_key() {
+        assert!(is_yes("yes\n"));
+        assert!(is_yes(" YES "));
+        for input in ["", "y", "no", "yes please", "yess"] {
+            assert!(!is_yes(input), "{input:?} must not approve");
         }
     }
 
