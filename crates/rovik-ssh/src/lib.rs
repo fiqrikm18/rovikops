@@ -1,8 +1,9 @@
 //! SSH integration for Rovik.
 //!
-//! Owns SSH connection options, host-key verification, authentication, and
-//! interactive shell sessions. Front ends call this crate through [`connect`]
-//! or [`SshSession`]. Shared vocabulary lives in `rovik-core`.
+//! Owns SSH connection options, host-key verification, authentication,
+//! interactive shell sessions, and non-interactive command execution. Front
+//! ends call this crate through [`connect`], [`execute`], or [`SshSession`].
+//! Shared vocabulary lives in `rovik-core`.
 
 mod auth;
 mod client;
@@ -12,13 +13,14 @@ mod known_hosts;
 mod session;
 
 pub use error::{Error, Result};
-pub use session::SshSession;
+pub use session::{CommandOutput, SshSession};
 
 use rovik_core::{Capability, Provider};
 use std::fmt;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Provider metadata for the SSH integration.
 #[derive(Debug, Clone, Copy, Default)]
@@ -30,7 +32,7 @@ impl Provider for SshProvider {
     }
 
     fn capabilities(&self) -> &'static [Capability] {
-        &[Capability::Shell]
+        &[Capability::Shell, Capability::Command]
     }
 }
 
@@ -130,6 +132,18 @@ pub struct ConnectOptions {
     /// Authentication method to use; `None` tries public key, password,
     /// then keyboard-interactive when a handler is configured.
     pub authenticate_method: Option<AuthMethod>,
+    /// Maximum time for DNS resolution, TCP connect, and the SSH handshake,
+    /// including host-key confirmation. `None` disables the timeout.
+    pub connect_timeout: Option<Duration>,
+    /// Maximum time for the authentication phase, including credential
+    /// prompts and local key loading. `None` disables the timeout.
+    pub auth_timeout: Option<Duration>,
+    /// How long to wait without server data before sending a keepalive.
+    /// `None` disables keepalives.
+    pub keepalive_interval: Option<Duration>,
+    /// Number of unanswered keepalives before closing the connection. Zero
+    /// disables the cutoff.
+    pub keepalive_max: usize,
     /// Prompt for an account password when `password` is not set.
     pub password_prompt: Option<PasswordPrompt>,
     /// Prompt for the passphrase protecting an encrypted private key.
@@ -150,6 +164,10 @@ impl fmt::Debug for ConnectOptions {
             .field("key_path", &self.key_path)
             .field("openssh_cert_path", &self.openssh_cert_path)
             .field("authenticate_method", &self.authenticate_method)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("auth_timeout", &self.auth_timeout)
+            .field("keepalive_interval", &self.keepalive_interval)
+            .field("keepalive_max", &self.keepalive_max)
             .field(
                 "password_prompt",
                 &self.password_prompt.as_ref().map(|_| "<handler>"),
@@ -187,6 +205,20 @@ pub async fn connect(options: ConnectOptions) -> Result<()> {
     Ok(())
 }
 
+/// Connect to an SSH target, run one command, and close the connection.
+///
+/// Returns the captured output and remote exit status. A nonzero remote status
+/// is returned in [`CommandOutput::exit_status`], not as an error.
+pub async fn execute(options: ConnectOptions, command: &str) -> Result<CommandOutput> {
+    let session = SshSession::connect(options).await?;
+    let command_result = session.execute(command).await;
+    let close_result = session.close().await;
+    let output = command_result?;
+    close_result?;
+
+    Ok(output)
+}
+
 impl From<AuthMethod> for russh::MethodKind {
     fn from(method: AuthMethod) -> Self {
         match method {
@@ -206,7 +238,10 @@ mod tests {
         let provider = SshProvider;
 
         assert_eq!(provider.id(), "ssh");
-        assert_eq!(provider.capabilities(), &[Capability::Shell]);
+        assert_eq!(
+            provider.capabilities(),
+            &[Capability::Shell, Capability::Command]
+        );
     }
 
     #[test]
@@ -217,6 +252,10 @@ mod tests {
             key_path: Some(String::from("id_ed25519")),
             openssh_cert_path: None,
             authenticate_method: Some(AuthMethod::Password),
+            connect_timeout: Some(Duration::from_secs(30)),
+            auth_timeout: Some(Duration::from_secs(120)),
+            keepalive_interval: Some(Duration::from_secs(30)),
+            keepalive_max: 3,
             password_prompt: Some(Arc::new(|_, _| Ok(String::from("secret")))),
             passphrase_prompt: Some(Arc::new(|_| Ok(String::from("secret")))),
             keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),

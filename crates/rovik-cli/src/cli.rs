@@ -1,5 +1,6 @@
 use anyhow::bail;
 use clap::{Parser, ValueEnum};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum AuthMethod {
@@ -72,6 +73,26 @@ pub(crate) struct Cli {
     /// Force one authentication method; omit for automatic order.
     #[arg(short = 'a', long, value_enum)]
     auth_method: Option<AuthMethod>,
+
+    /// Run a command non-interactively instead of opening a shell.
+    #[arg(short = 'C', long)]
+    command: Option<String>,
+
+    /// Seconds for DNS, TCP connect, and the SSH handshake; 0 disables the timeout.
+    #[arg(long, default_value_t = 30, value_name = "SECONDS")]
+    connect_timeout: u64,
+
+    /// Seconds for authentication; 0 disables the timeout.
+    #[arg(long, default_value_t = 120, value_name = "SECONDS")]
+    auth_timeout: u64,
+
+    /// Seconds without server data before sending a keepalive; 0 disables keepalives.
+    #[arg(long, default_value_t = 30, value_name = "SECONDS")]
+    keepalive_interval: u64,
+
+    /// Unanswered keepalives before closing the connection; 0 disables the cutoff.
+    #[arg(long, default_value_t = 3, value_name = "COUNT")]
+    keepalive_max: usize,
 }
 
 // Setters complete the read/write surface of the CLI value; the current main
@@ -113,6 +134,26 @@ impl Cli {
     pub(crate) fn set_auth_method(&mut self, auth_method: Option<AuthMethod>) {
         self.auth_method = auth_method;
     }
+
+    pub(crate) fn set_command(&mut self, command: Option<String>) {
+        self.command = command;
+    }
+
+    pub(crate) fn set_connect_timeout(&mut self, seconds: u64) {
+        self.connect_timeout = seconds;
+    }
+
+    pub(crate) fn set_auth_timeout(&mut self, seconds: u64) {
+        self.auth_timeout = seconds;
+    }
+
+    pub(crate) fn set_keepalive_interval(&mut self, seconds: u64) {
+        self.keepalive_interval = seconds;
+    }
+
+    pub(crate) fn set_keepalive_max(&mut self, keepalive_max: usize) {
+        self.keepalive_max = keepalive_max;
+    }
 }
 
 impl Cli {
@@ -152,6 +193,26 @@ impl Cli {
         self.auth_method
     }
 
+    pub(crate) fn command(&self) -> Option<&str> {
+        self.command.as_deref()
+    }
+
+    pub(crate) fn connect_timeout(&self) -> Option<Duration> {
+        seconds_to_timeout(self.connect_timeout)
+    }
+
+    pub(crate) fn auth_timeout(&self) -> Option<Duration> {
+        seconds_to_timeout(self.auth_timeout)
+    }
+
+    pub(crate) fn keepalive_interval(&self) -> Option<Duration> {
+        seconds_to_timeout(self.keepalive_interval)
+    }
+
+    pub(crate) fn keepalive_max(&self) -> usize {
+        self.keepalive_max
+    }
+
     pub(crate) fn resolve_target(&self) -> anyhow::Result<String> {
         if let Some(target) = self.target() {
             return Ok(target.to_string());
@@ -171,6 +232,10 @@ impl Cli {
             None => host,
         })
     }
+}
+
+fn seconds_to_timeout(seconds: u64) -> Option<Duration> {
+    (seconds != 0).then_some(Duration::from_secs(seconds))
 }
 
 #[cfg(test)]
@@ -288,6 +353,62 @@ mod tests {
     }
 
     #[test]
+    fn timeout_flags_default_to_documented_values() {
+        let cli = parse(&["rovik", "user@example.com"]);
+
+        assert_eq!(cli.command(), None);
+        assert_eq!(cli.connect_timeout(), Some(Duration::from_secs(30)));
+        assert_eq!(cli.auth_timeout(), Some(Duration::from_secs(120)));
+        assert_eq!(cli.keepalive_interval(), Some(Duration::from_secs(30)));
+        assert_eq!(cli.keepalive_max(), 3);
+    }
+
+    #[test]
+    fn parses_command_and_timeout_overrides() {
+        let cli = parse(&[
+            "rovik",
+            "user@example.com",
+            "-C",
+            "uname -a",
+            "--connect-timeout",
+            "5",
+            "--auth-timeout",
+            "10",
+            "--keepalive-interval",
+            "15",
+            "--keepalive-max",
+            "4",
+        ]);
+
+        assert_eq!(cli.command(), Some("uname -a"));
+        assert_eq!(cli.connect_timeout(), Some(Duration::from_secs(5)));
+        assert_eq!(cli.auth_timeout(), Some(Duration::from_secs(10)));
+        assert_eq!(cli.keepalive_interval(), Some(Duration::from_secs(15)));
+        assert_eq!(cli.keepalive_max(), 4);
+    }
+
+    #[test]
+    fn zero_disables_timeouts_keepalives_and_cutoff() {
+        let cli = parse(&[
+            "rovik",
+            "user@example.com",
+            "--connect-timeout",
+            "0",
+            "--auth-timeout",
+            "0",
+            "--keepalive-interval",
+            "0",
+            "--keepalive-max",
+            "0",
+        ]);
+
+        assert_eq!(cli.connect_timeout(), None);
+        assert_eq!(cli.auth_timeout(), None);
+        assert_eq!(cli.keepalive_interval(), None);
+        assert_eq!(cli.keepalive_max(), 0);
+    }
+
+    #[test]
     fn getters_and_setters_round_trip() {
         let mut cli = parse(&["rovik", "--host", "example.com"]);
 
@@ -300,6 +421,11 @@ mod tests {
         cli.set_key_path(Some(String::from("id_ed25519")));
         cli.set_openssh_cert_path(Some(String::from("id_ed25519-cert.pub")));
         cli.set_auth_method(Some(AuthMethod::Password));
+        cli.set_command(Some(String::from("uptime")));
+        cli.set_connect_timeout(5);
+        cli.set_auth_timeout(10);
+        cli.set_keepalive_interval(15);
+        cli.set_keepalive_max(4);
 
         assert_eq!(cli.target(), Some("user@example.com:2222"));
         assert!(cli.debug());
@@ -310,5 +436,10 @@ mod tests {
         assert_eq!(cli.key_path(), Some("id_ed25519"));
         assert_eq!(cli.openssh_cert_path(), Some("id_ed25519-cert.pub"));
         assert_eq!(cli.auth_method(), Some(AuthMethod::Password));
+        assert_eq!(cli.command(), Some("uptime"));
+        assert_eq!(cli.connect_timeout(), Some(Duration::from_secs(5)));
+        assert_eq!(cli.auth_timeout(), Some(Duration::from_secs(10)));
+        assert_eq!(cli.keepalive_interval(), Some(Duration::from_secs(15)));
+        assert_eq!(cli.keepalive_max(), 4);
     }
 }

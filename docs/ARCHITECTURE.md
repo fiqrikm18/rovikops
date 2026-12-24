@@ -31,7 +31,7 @@ Out of scope for now:
 | Crate | Kind | Responsibility |
 | --- | --- | --- |
 | `rovik-core` | lib | Shared errors, provider contract, and capabilities. No I/O. |
-| `rovik-ssh` | lib | SSH integration: config, host keys, auth, shell, and terminal I/O. |
+| `rovik-ssh` | lib | SSH integration: config, host keys, auth, shell, commands, and terminal I/O. |
 | `rovik-cli` | bin (`rovik`) | Argument parsing and output. Calls `rovik-ssh`. |
 | `rovik-gui` | bin (`rovik-gui`) | Placeholder for the GUI front end. |
 
@@ -53,10 +53,10 @@ Modules are listed in the crate docs and land in this order:
 
 - `rovik-core::error` and `rovik-core::provider` landed with SSH.
   Shared inventory types land when a second integration needs them.
-- `rovik-ssh` owns SSH config, `known_hosts`, authentication, and
-  interactive shell sessions.
-- `rovik-cli` subcommands grow as integrations land. The first one is
-  the SSH shell.
+- `rovik-ssh` owns SSH config, `known_hosts`, authentication,
+  interactive shell sessions, and non-interactive command execution.
+- `rovik-cli` subcommands grow as integrations land. It starts with
+  the SSH shell and `--command` mode.
 
 ## Tooling and quality gates
 
@@ -90,6 +90,7 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-23 | Move SSH host-key errors from core into `rovik-ssh` | Host keys and certificates belong to SSH. Keeping them in core would force Docker or Kubernetes integrations to carry SSH vocabulary. |
 | 2026-12-23 | First-run credential prompts and unknown-host approval use callbacks on `ConnectOptions` | Keeps `rovik-ssh` free of terminal assumptions. Callers without handlers keep fail-closed host-key rejection and skip prompting. |
 | 2026-12-24 | Export `SshSession` with `connect`, `open_shell`, and `close`; keep `connect` as a one-shot convenience | Future SFTP and command execution reuse one authenticated connection. The terminal shell loop stays in `open_shell` until a GUI needs an event API. |
+| 2026-12-24 | Buffer non-interactive command output and exit status; reconnect only on explicit request; bound connect and auth phases with caller-configured timeouts and keepalives | Buffered output fits one-shot callers and keeps channel lifecycle inside `rovik-ssh`. Explicit reconnect avoids replaying commands with side effects after a disconnect. Timeouts wrap each whole phase, including prompts, and keepalives map to russh client config. |
 
 ## Open questions
 

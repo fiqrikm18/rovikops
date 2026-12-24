@@ -5,6 +5,8 @@
 pub enum Capability {
     /// Interactive shell sessions.
     Shell,
+    /// Non-interactive remote command execution.
+    Command,
     /// File transfer.
     FileTransfer,
     /// Container operations.

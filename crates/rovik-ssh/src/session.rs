@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::{ConnectOptions, Prompts};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use russh::ChannelMsg;
+use std::future::Future;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,36 +13,87 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
+/// Captured output and remote exit status from a non-interactive command.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommandOutput {
+    /// Bytes written to the remote command's standard output.
+    pub stdout: Vec<u8>,
+    /// Bytes written to the remote command's standard error.
+    pub stderr: Vec<u8>,
+    /// Remote exit status when the server reported one.
+    pub exit_status: Option<u32>,
+}
+
 /// An authenticated SSH connection.
 ///
 /// Creating a session owns host-key verification and authentication. Use
-/// [`open_shell`](Self::open_shell) to run an interactive terminal session and
-/// [`close`](Self::close) to disconnect. The handle can be shared for
-/// additional channels on the same connection.
+/// [`execute`](Self::execute) to run a command, [`open_shell`](Self::open_shell)
+/// to run an interactive terminal session, and [`close`](Self::close) to
+/// disconnect. Call [`reconnect`](Self::reconnect) to build a fresh connection
+/// from the retained settings; operations never retry on their own. The handle
+/// can be shared for additional channels on the same connection.
 pub struct SshSession {
     session: russh::client::Handle<SSHClient>,
+    settings: SessionSettings,
 }
 
 impl SshSession {
     /// Connect to the configured target, verify its host key, and authenticate.
     ///
-    /// `options` supplies the target, credentials, and any prompts. Prompt
-    /// callbacks run on blocking worker threads.
+    /// `options` supplies the target, credentials, limits, and any prompts.
+    /// Prompt callbacks run on blocking worker threads. The lowered settings
+    /// are retained for [`reconnect`](Self::reconnect).
     pub async fn connect(options: ConnectOptions) -> Result<Self> {
-        let (client_config, prompts) = lower_options(options);
-        let config = Arc::new(russh::client::Config::default());
-        let sh = SSHClient::new(
-            client_config.host().to_string(),
-            client_config.port(),
-            prompts.host_key_confirmation.clone(),
-        )?;
-        let mut session = russh::client::connect(config, client_config.to_socket_addrs(), sh)
+        let settings = lower_options(options);
+        let session = settings.open_connection().await?;
+
+        Ok(Self { session, settings })
+    }
+
+    /// Run a command without a PTY, capture its output, and return its exit
+    /// status.
+    ///
+    /// The command string is sent to the server verbatim with a channel EOF
+    /// and no stdin. Output is buffered without a size limit. A reported
+    /// nonzero status is returned normally; a rejected command request or a
+    /// channel that ends without a close message is an error.
+    pub async fn execute(&self, command: &str) -> Result<CommandOutput> {
+        let mut channel = self
+            .session
+            .channel_open_session()
             .await
-            .map_err(Error::from)?;
+            .map_err(|err| Error::remote("open command channel", err))?;
+        channel
+            .exec(true, command.as_bytes())
+            .await
+            .map_err(|err| Error::remote("request command execution", err))?;
+        channel
+            .eof()
+            .await
+            .map_err(|err| Error::remote("send command eof", err))?;
 
-        auth::authenticate(&mut session, &client_config, &prompts).await?;
+        let mut output = CommandOutput::default();
+        loop {
+            match handle_command_message(&mut output, channel.wait().await)? {
+                CommandProgress::Continue => {}
+                CommandProgress::Closed => return Ok(output),
+            }
+        }
+    }
 
-        Ok(Self { session })
+    /// Open and authenticate a new connection using the retained settings.
+    ///
+    /// On success the old connection is disconnected best effort and
+    /// replaced. On failure the old handle stays in place, though it may
+    /// already be dead.
+    pub async fn reconnect(&mut self) -> Result<()> {
+        let session = self.settings.open_connection().await?;
+        let previous = std::mem::replace(&mut self.session, session);
+        let _ = previous
+            .disconnect(russh::Disconnect::ByApplication, "", "English")
+            .await;
+
+        Ok(())
     }
 
     /// Open a PTY-backed shell channel and run it on the local terminal until
@@ -155,13 +207,123 @@ impl SshSession {
     }
 }
 
-fn lower_options(options: ConnectOptions) -> (Config, Prompts) {
+struct SessionSettings {
+    config: Config,
+    prompts: Prompts,
+    connect_timeout: Option<Duration>,
+    auth_timeout: Option<Duration>,
+    keepalive_interval: Option<Duration>,
+    keepalive_max: usize,
+}
+
+impl SessionSettings {
+    fn russh_config(&self) -> russh::client::Config {
+        russh::client::Config {
+            keepalive_interval: self.keepalive_interval,
+            keepalive_max: self.keepalive_max,
+            ..Default::default()
+        }
+    }
+
+    async fn open_connection(&self) -> Result<russh::client::Handle<SSHClient>> {
+        let handler = SSHClient::new(
+            self.config.host().to_string(),
+            self.config.port(),
+            self.prompts.host_key_confirmation.clone(),
+        )?;
+        let mut session = run_with_timeout(self.connect_timeout, "connect", async {
+            russh::client::connect(
+                Arc::new(self.russh_config()),
+                self.config.to_socket_addrs(),
+                handler,
+            )
+            .await
+            .map_err(Error::from)
+        })
+        .await?;
+
+        run_with_timeout(self.auth_timeout, "authenticate", async {
+            auth::authenticate(&mut session, &self.config, &self.prompts).await
+        })
+        .await?;
+
+        Ok(session)
+    }
+}
+
+enum CommandProgress {
+    Continue,
+    Closed,
+}
+
+fn handle_command_message(
+    output: &mut CommandOutput,
+    message: Option<ChannelMsg>,
+) -> Result<CommandProgress> {
+    let Some(message) = message else {
+        return Err(Error::remote(
+            "execute command",
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "command channel closed without close message",
+            ),
+        ));
+    };
+
+    match message {
+        ChannelMsg::Data { data } => output.stdout.extend_from_slice(&data),
+        ChannelMsg::ExtendedData { data, ext: 1 } => {
+            output.stderr.extend_from_slice(&data);
+        }
+        ChannelMsg::ExitStatus { exit_status } => output.exit_status = Some(exit_status),
+        ChannelMsg::Failure => {
+            return Err(Error::remote(
+                "request command execution",
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "server rejected exec request",
+                ),
+            ));
+        }
+        ChannelMsg::Close => return Ok(CommandProgress::Closed),
+        _ => {}
+    }
+
+    Ok(CommandProgress::Continue)
+}
+
+async fn run_with_timeout<T, F>(
+    timeout: Option<Duration>,
+    context: &'static str,
+    future: F,
+) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    let Some(timeout) = timeout else {
+        return future.await;
+    };
+
+    match tokio::time::timeout(timeout, future).await {
+        Ok(result) => result,
+        Err(_) => Err(Error::remote(
+            context,
+            io::Error::new(io::ErrorKind::TimedOut, "timed out"),
+        )),
+    }
+}
+
+fn lower_options(options: ConnectOptions) -> SessionSettings {
     let ConnectOptions {
         target,
         password,
         key_path,
         openssh_cert_path,
         authenticate_method,
+        connect_timeout,
+        auth_timeout,
+        keepalive_interval,
+        keepalive_max,
         password_prompt,
         passphrase_prompt,
         keyboard_interactive_handler,
@@ -185,7 +347,14 @@ fn lower_options(options: ConnectOptions) -> (Config, Prompts) {
         host_key_confirmation: host_key_confirmation_handler,
     };
 
-    (config, prompts)
+    SessionSettings {
+        config,
+        prompts,
+        connect_timeout,
+        auth_timeout,
+        keepalive_interval,
+        keepalive_max,
+    }
 }
 
 struct RawModeGuard;
@@ -410,53 +579,243 @@ mod tests {
         assert_eq!(key_event_to_bytes(event), None);
     }
 
+    fn options_for_test() -> ConnectOptions {
+        ConnectOptions {
+            target: String::from("alice@example.com"),
+            password: None,
+            key_path: None,
+            openssh_cert_path: None,
+            authenticate_method: None,
+            connect_timeout: None,
+            auth_timeout: None,
+            keepalive_interval: None,
+            keepalive_max: 3,
+            password_prompt: None,
+            passphrase_prompt: None,
+            keyboard_interactive_handler: None,
+            host_key_confirmation_handler: None,
+        }
+    }
+
     #[test]
-    fn lower_options_preserves_config_fields() {
-        let (config, prompts) = lower_options(ConnectOptions {
+    fn lower_options_preserves_config_timeouts_and_keepalives() {
+        let settings = lower_options(ConnectOptions {
             target: String::from("deploy@example.com:2222"),
             password: Some(String::from("secret")),
             key_path: Some(String::from("id_ed25519")),
             openssh_cert_path: Some(String::from("id_ed25519-cert.pub")),
             authenticate_method: Some(crate::AuthMethod::Password),
+            connect_timeout: Some(Duration::from_secs(5)),
+            auth_timeout: Some(Duration::from_secs(10)),
+            keepalive_interval: Some(Duration::from_secs(15)),
+            keepalive_max: 4,
             password_prompt: None,
             passphrase_prompt: None,
             keyboard_interactive_handler: None,
             host_key_confirmation_handler: None,
         });
 
-        assert_eq!(config.user(), "deploy");
-        assert_eq!(config.host(), "example.com");
-        assert_eq!(config.port(), 2222);
-        assert_eq!(config.password(), Some("secret"));
-        assert_eq!(config.key_path(), Some("id_ed25519"));
-        assert_eq!(config.openssh_cert_path(), Some("id_ed25519-cert.pub"));
+        assert_eq!(settings.config.user(), "deploy");
+        assert_eq!(settings.config.host(), "example.com");
+        assert_eq!(settings.config.port(), 2222);
+        assert_eq!(settings.config.password(), Some("secret"));
+        assert_eq!(settings.config.key_path(), Some("id_ed25519"));
         assert_eq!(
-            config.authenticate_method(),
+            settings.config.openssh_cert_path(),
+            Some("id_ed25519-cert.pub")
+        );
+        assert_eq!(
+            settings.config.authenticate_method(),
             Some(russh::MethodKind::Password)
         );
-        assert!(prompts.password.is_none());
-        assert!(prompts.passphrase.is_none());
-        assert!(prompts.keyboard_interactive.is_none());
-        assert!(prompts.host_key_confirmation.is_none());
+        assert_eq!(settings.connect_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(settings.auth_timeout, Some(Duration::from_secs(10)));
+        assert_eq!(settings.keepalive_interval, Some(Duration::from_secs(15)));
+        assert_eq!(settings.keepalive_max, 4);
+        let russh_config = settings.russh_config();
+        assert_eq!(
+            russh_config.keepalive_interval,
+            Some(Duration::from_secs(15))
+        );
+        assert_eq!(russh_config.keepalive_max, 4);
+        assert!(settings.prompts.password.is_none());
+        assert!(settings.prompts.passphrase.is_none());
+        assert!(settings.prompts.keyboard_interactive.is_none());
+        assert!(settings.prompts.host_key_confirmation.is_none());
     }
 
     #[test]
     fn lower_options_moves_prompt_callbacks() {
-        let (_, prompts) = lower_options(ConnectOptions {
+        let settings = lower_options(ConnectOptions {
             target: String::from("alice@example.com"),
             password: None,
             key_path: None,
             openssh_cert_path: None,
             authenticate_method: None,
+            connect_timeout: None,
+            auth_timeout: None,
+            keepalive_interval: None,
+            keepalive_max: 3,
             password_prompt: Some(Arc::new(|_, _| Ok(String::from("password")))),
             passphrase_prompt: Some(Arc::new(|_| Ok(String::from("passphrase")))),
             keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             host_key_confirmation_handler: Some(Arc::new(|_| Ok(true))),
         });
 
-        assert!(prompts.password.is_some());
-        assert!(prompts.passphrase.is_some());
-        assert!(prompts.keyboard_interactive.is_some());
-        assert!(prompts.host_key_confirmation.is_some());
+        assert!(settings.prompts.password.is_some());
+        assert!(settings.prompts.passphrase.is_some());
+        assert!(settings.prompts.keyboard_interactive.is_some());
+        assert!(settings.prompts.host_key_confirmation.is_some());
+    }
+
+    #[test]
+    fn retained_settings_build_the_same_reconnect_client_config() {
+        let mut options = options_for_test();
+        options.keepalive_interval = Some(Duration::from_secs(12));
+        options.keepalive_max = 5;
+        options.connect_timeout = Some(Duration::from_secs(3));
+        options.auth_timeout = Some(Duration::from_secs(7));
+
+        let settings = lower_options(options);
+        let first = settings.russh_config();
+        let second = settings.russh_config();
+
+        assert_eq!(first.keepalive_interval, Some(Duration::from_secs(12)));
+        assert_eq!(first.keepalive_max, 5);
+        assert_eq!(second.keepalive_interval, first.keepalive_interval);
+        assert_eq!(second.keepalive_max, first.keepalive_max);
+        assert_eq!(settings.connect_timeout, Some(Duration::from_secs(3)));
+        assert_eq!(settings.auth_timeout, Some(Duration::from_secs(7)));
+    }
+
+    #[test]
+    fn command_messages_collect_stdout_and_stderr_type_one() {
+        let mut output = CommandOutput::default();
+
+        for message in [
+            Some(ChannelMsg::Data {
+                data: (&b"hello "[..]).into(),
+            }),
+            Some(ChannelMsg::ExtendedData {
+                data: (&b"warn"[..]).into(),
+                ext: 1,
+            }),
+            Some(ChannelMsg::ExtendedData {
+                data: (&b"ignored"[..]).into(),
+                ext: 2,
+            }),
+            Some(ChannelMsg::Data {
+                data: (&b"world"[..]).into(),
+            }),
+        ] {
+            let progress =
+                handle_command_message(&mut output, message).expect("channel message is handled");
+            assert!(matches!(progress, CommandProgress::Continue));
+        }
+
+        assert_eq!(output.stdout, b"hello world");
+        assert_eq!(output.stderr, b"warn");
+        assert_eq!(output.exit_status, None);
+    }
+
+    #[test]
+    fn command_messages_record_last_exit_status_and_close() {
+        let mut output = CommandOutput::default();
+
+        for message in [
+            Some(ChannelMsg::Eof),
+            Some(ChannelMsg::Success),
+            Some(ChannelMsg::ExitStatus { exit_status: 7 }),
+            Some(ChannelMsg::ExitStatus { exit_status: 2 }),
+        ] {
+            let progress =
+                handle_command_message(&mut output, message).expect("channel message is handled");
+            assert!(matches!(progress, CommandProgress::Continue));
+        }
+        let progress =
+            handle_command_message(&mut output, Some(ChannelMsg::Close)).expect("close handled");
+
+        assert!(matches!(progress, CommandProgress::Closed));
+        assert_eq!(output.exit_status, Some(2));
+    }
+
+    #[test]
+    fn command_message_failure_is_an_error() {
+        let mut output = CommandOutput::default();
+        let result = handle_command_message(&mut output, Some(ChannelMsg::Failure));
+
+        let Err(error) = result else {
+            panic!("server failure must be rejected");
+        };
+        assert!(error.to_string().contains("server rejected exec request"));
+    }
+
+    #[test]
+    fn command_channel_end_without_close_is_an_error() {
+        let mut output = CommandOutput::default();
+        let result = handle_command_message(&mut output, None);
+
+        let Err(error) = result else {
+            panic!("missing close must be rejected");
+        };
+        assert!(error.to_string().contains("without close message"));
+    }
+
+    #[tokio::test]
+    async fn timeout_helper_without_limit_returns_future_result() {
+        let value = run_with_timeout(None, "connect", async { Ok(7) })
+            .await
+            .expect("future result");
+
+        assert_eq!(value, 7);
+    }
+
+    #[tokio::test]
+    async fn timeout_helper_reports_timed_out_source() {
+        let result = run_with_timeout(
+            Some(Duration::from_millis(10)),
+            "connect",
+            std::future::pending::<Result<()>>(),
+        )
+        .await;
+
+        let Err(error) = result else {
+            panic!("pending future must time out");
+        };
+        assert!(error.to_string().starts_with("connect:"));
+        let source = std::error::Error::source(&error).expect("timeout source");
+        let io_error = source.downcast_ref::<io::Error>().expect("io error source");
+        assert_eq!(io_error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn connect_timeout_fails_promptly_against_stalled_listener() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener binds");
+        let address = listener.local_addr().expect("local address");
+        let server = tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                drop(stream);
+            }
+        });
+
+        let mut options = options_for_test();
+        options.target = format!("alice@{}:{}", address.ip(), address.port());
+        options.connect_timeout = Some(Duration::from_millis(100));
+        let started = tokio::time::Instant::now();
+        let result = SshSession::connect(options).await;
+        let elapsed = started.elapsed();
+        server.abort();
+
+        let Err(error) = result else {
+            panic!("stalled listener must time out");
+        };
+        assert!(elapsed < Duration::from_secs(2), "timeout took {elapsed:?}");
+        assert!(error.to_string().starts_with("connect:"));
+        let source = std::error::Error::source(&error).expect("timeout source");
+        let io_error = source.downcast_ref::<io::Error>().expect("io error source");
+        assert_eq!(io_error.kind(), io::ErrorKind::TimedOut);
     }
 }
