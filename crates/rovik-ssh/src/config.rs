@@ -1,67 +1,30 @@
+use crate::ssh_config::ResolvedDestination;
 use russh::MethodKind;
+use std::path::PathBuf;
 
 pub(crate) struct Config {
     user: String,
     host: String,
     port: u16,
     password: Option<String>,
-
     key_path: Option<String>,
     openssh_cert_path: Option<String>,
+    identity_files: Vec<PathBuf>,
     authenticate_method: Option<MethodKind>,
 }
 
 impl Config {
-    pub fn from_target(target: String) -> Self {
-        if target.trim().is_empty() {
-            return Self {
-                user: String::from("root"),
-                host: String::from("127.0.0.1"),
-                port: 22,
-                password: None,
-                key_path: None,
-                openssh_cert_path: None,
-                authenticate_method: None,
-            };
-        }
-
-        let (raw_user, raw_host_port) = match target.split_once('@') {
-            Some((u, hp)) => (u, hp),
-            None => ("", target.as_str()),
-        };
-
-        let user = if raw_user.is_empty() {
-            String::from("root")
-        } else {
-            raw_user.to_string()
-        };
-
-        let (raw_host, raw_port) = match raw_host_port.split_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (raw_host_port, None),
-        };
-
-        let host = if raw_host.is_empty() {
-            String::from("127.0.0.1")
-        } else {
-            raw_host.to_string()
-        };
-
-        let port = raw_port.and_then(|p| p.parse::<u16>().ok()).unwrap_or(22);
-
+    pub fn from_resolved(resolved: ResolvedDestination) -> Self {
         Self {
-            user,
-            host,
-            port,
+            user: resolved.user,
+            host: resolved.host,
+            port: resolved.port,
             password: None,
             key_path: None,
             openssh_cert_path: None,
+            identity_files: resolved.identity_files,
             authenticate_method: None,
         }
-    }
-
-    pub fn to_socket_addrs(&self) -> (String, u16) {
-        (self.host.clone(), self.port)
     }
 
     pub fn host(&self) -> &str {
@@ -100,6 +63,10 @@ impl Config {
         self.key_path.as_deref()
     }
 
+    pub fn identity_files(&self) -> &[PathBuf] {
+        &self.identity_files
+    }
+
     pub fn set_authenticate_method(&mut self, method: Option<MethodKind>) {
         self.authenticate_method = method;
     }
@@ -114,81 +81,37 @@ mod config_tests {
     use super::*;
 
     #[test]
-    fn parse_from_target_with_full_str_target() {
-        let target = String::from("root@127.0.0.1:22");
+    fn from_resolved_copies_destination_and_identities() {
+        let config = Config::from_resolved(ResolvedDestination {
+            user: String::from("deploy"),
+            host: String::from("10.0.0.5"),
+            port: 2222,
+            identity_files: vec![PathBuf::from("keys/id_ed25519")],
+            proxy_jump: Vec::new(),
+        });
 
-        let config = Config::from_target(target);
-        assert_eq!(config.user, "root");
-        assert_eq!(config.host, "127.0.0.1");
-        assert_eq!(config.port, 22);
-
-        let target = String::from("root@180.19.19.19:2222");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.user, "root");
-        assert_eq!(config.host, "180.19.19.19");
-        assert_eq!(config.port, 2222);
+        assert_eq!(config.user(), "deploy");
+        assert_eq!(config.host(), "10.0.0.5");
+        assert_eq!(config.port(), 2222);
+        assert_eq!(config.identity_files(), &[PathBuf::from("keys/id_ed25519")]);
+        assert_eq!(config.password(), None);
+        assert_eq!(config.key_path(), None);
+        assert_eq!(config.openssh_cert_path(), None);
+        assert_eq!(config.authenticate_method(), None);
     }
 
     #[test]
-    fn parse_from_target_with_empty_str_target() {
-        let target = String::from("");
+    fn setters_store_explicit_options() {
+        let mut config = Config::from_resolved(ResolvedDestination::local_default());
 
-        let config = Config::from_target(target);
-        assert_eq!(config.user, "root");
-        assert_eq!(config.host, "127.0.0.1");
-        assert_eq!(config.port, 22);
-    }
+        config.set_password(String::from("secret"));
+        config.set_key_path(Some(String::from("id_ed25519")));
+        config.set_openssh_cert_path(Some(String::from("id_ed25519-cert.pub")));
+        config.set_authenticate_method(Some(MethodKind::Password));
 
-    #[test]
-    fn parse_from_target_with_full_str_target_without_port() {
-        let target = String::from("root@127.0.0.1");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.user, "root");
-        assert_eq!(config.host, "127.0.0.1");
-        assert_eq!(config.port, 22);
-    }
-
-    #[test]
-    fn parse_from_target_with_empty_str_target_only_host_and_port() {
-        let target = String::from("127.0.0.1:22");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.user, "root");
-        assert_eq!(config.host, "127.0.0.1");
-        assert_eq!(config.port, 22);
-    }
-
-    #[test]
-    fn to_socket_addrs_returns_parsed_host_and_port() {
-        let target = String::from("deploy@10.0.0.5:2222");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.to_socket_addrs(), (String::from("10.0.0.5"), 2222));
-    }
-
-    #[test]
-    fn to_socket_addrs_with_empty_target_returns_defaults() {
-        let target = String::from("");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.to_socket_addrs(), (String::from("127.0.0.1"), 22));
-    }
-
-    #[test]
-    fn parse_from_target_with_invalid_port_falls_back_to_default() {
-        let target = String::from("root@127.0.0.1:notaport");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.port, 22);
-    }
-
-    #[test]
-    fn parse_from_target_with_out_of_range_port_falls_back_to_default() {
-        let target = String::from("root@127.0.0.1:70000");
-
-        let config = Config::from_target(target);
-        assert_eq!(config.port, 22);
+        assert_eq!(config.password(), Some("secret"));
+        assert_eq!(config.key_path(), Some("id_ed25519"));
+        assert_eq!(config.openssh_cert_path(), Some("id_ed25519-cert.pub"));
+        assert_eq!(config.authenticate_method(), Some(MethodKind::Password));
     }
 }

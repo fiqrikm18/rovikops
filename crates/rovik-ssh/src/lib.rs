@@ -1,8 +1,9 @@
 //! SSH integration for Rovik.
 //!
-//! Owns SSH connection options, host-key verification, authentication,
-//! interactive shell sessions, and non-interactive command execution. Front
-//! ends call this crate through [`connect`], [`execute`], or [`SshSession`].
+//! Owns SSH connection options, SSH config and target resolution, host-key
+//! verification, authentication, ProxyJump chains, interactive shell
+//! sessions, and non-interactive command execution. Front ends call this
+//! crate through [`connect`], [`execute`], [`SshSession`], or [`SshConfig`].
 //! Shared vocabulary lives in `rovik-core`.
 
 mod auth;
@@ -11,9 +12,12 @@ mod config;
 mod error;
 mod known_hosts;
 mod session;
+mod ssh_config;
+mod target;
 
 pub use error::{Error, Result};
 pub use session::{CommandOutput, SshSession};
+pub use ssh_config::SshConfig;
 
 use rovik_core::{Capability, Provider};
 use std::fmt;
@@ -108,6 +112,7 @@ pub struct UnknownHostKey {
 pub type HostKeyConfirmationHandler =
     Arc<dyn Fn(&UnknownHostKey) -> io::Result<bool> + Send + Sync>;
 
+#[derive(Clone)]
 pub(crate) struct Prompts {
     pub password: Option<PasswordPrompt>,
     pub passphrase: Option<PassphrasePrompt>,
@@ -118,14 +123,18 @@ pub(crate) struct Prompts {
 /// Connection parameters for [`connect`] and [`SshSession::connect`].
 #[derive(Clone)]
 pub struct ConnectOptions {
-    /// Target in `<user>@<host>:<port>` form.
+    /// Target in `[user@]host[:port]` form. IPv6 literals with a port must be
+    /// bracketed. An empty target connects to `root@127.0.0.1:22` without
+    /// consulting the SSH config.
     pub target: String,
     /// Account password for password authentication; prompt when absent.
     pub password: Option<String>,
     /// Path to the OpenSSH private key. When set, public-key authentication
-    /// tries only this key. When `None`, ssh-agent identities are tried
-    /// followed by default identities under `~/.ssh` (`id_ed25519`,
-    /// `id_ecdsa`, `id_rsa`).
+    /// tries only this key and ignores ssh-agent and configured
+    /// `IdentityFile` entries. When `None`, ssh-agent identities are tried
+    /// followed by configured `IdentityFile` entries, or default identities
+    /// under `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`) when no
+    /// `IdentityFile` is configured.
     pub key_path: Option<String>,
     /// Path to the OpenSSH user certificate used with `key_path`.
     pub openssh_cert_path: Option<String>,
@@ -144,12 +153,20 @@ pub struct ConnectOptions {
     /// Number of unanswered keepalives before closing the connection. Zero
     /// disables the cutoff.
     pub keepalive_max: usize,
+    /// Parsed SSH config snapshot used to resolve the target and jump hosts.
+    /// `None` disables config lookup.
+    pub ssh_config: Option<SshConfig>,
     /// Prompt for an account password when `password` is not set.
     pub password_prompt: Option<PasswordPrompt>,
     /// Prompt for the passphrase protecting an encrypted private key.
     pub passphrase_prompt: Option<PassphrasePrompt>,
-    /// Handler for keyboard-interactive prompts; required to use that method.
+    /// Handler for keyboard-interactive prompts on the final target; required
+    /// to use that method there. It is never used for jump hosts.
     pub keyboard_interactive_handler: Option<KeyboardInteractiveHandler>,
+    /// Handler for keyboard-interactive prompts on jump hosts; without it,
+    /// keyboard-interactive authentication is unavailable on jumps. Jump
+    /// hosts never use `keyboard_interactive_handler`.
+    pub jump_keyboard_interactive_handler: Option<KeyboardInteractiveHandler>,
     /// Confirmation for a plain host key missing from `known_hosts`. Without
     /// one, unknown hosts stay rejected with [`Error::UnknownHostKey`].
     pub host_key_confirmation_handler: Option<HostKeyConfirmationHandler>,
@@ -168,6 +185,7 @@ impl fmt::Debug for ConnectOptions {
             .field("auth_timeout", &self.auth_timeout)
             .field("keepalive_interval", &self.keepalive_interval)
             .field("keepalive_max", &self.keepalive_max)
+            .field("ssh_config", &self.ssh_config.as_ref().map(|_| "<config>"))
             .field(
                 "password_prompt",
                 &self.password_prompt.as_ref().map(|_| "<handler>"),
@@ -180,6 +198,13 @@ impl fmt::Debug for ConnectOptions {
                 "keyboard_interactive_handler",
                 &self
                     .keyboard_interactive_handler
+                    .as_ref()
+                    .map(|_| "<handler>"),
+            )
+            .field(
+                "jump_keyboard_interactive_handler",
+                &self
+                    .jump_keyboard_interactive_handler
                     .as_ref()
                     .map(|_| "<handler>"),
             )
@@ -256,9 +281,11 @@ mod tests {
             auth_timeout: Some(Duration::from_secs(120)),
             keepalive_interval: Some(Duration::from_secs(30)),
             keepalive_max: 3,
+            ssh_config: Some(SshConfig::default()),
             password_prompt: Some(Arc::new(|_, _| Ok(String::from("secret")))),
             passphrase_prompt: Some(Arc::new(|_| Ok(String::from("secret")))),
             keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
+            jump_keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             host_key_confirmation_handler: Some(Arc::new(|_| Ok(false))),
         };
 

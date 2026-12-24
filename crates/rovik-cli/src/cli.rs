@@ -42,7 +42,12 @@ pub(crate) struct Cli {
     debug: bool,
 
     /// Connection port (requires --host).
-    #[arg(short = 'p', long, requires = "host")]
+    #[arg(
+        short = 'p',
+        long,
+        requires = "host",
+        value_parser = clap::value_parser!(u16).range(1..=65535)
+    )]
     port: Option<u16>,
 
     /// User for connection (requires --host).
@@ -223,7 +228,7 @@ impl Cli {
         };
 
         let host = match self.port() {
-            Some(port) => format!("{host}:{port}"),
+            Some(port) => format!("{}:{port}", format_host_with_brackets(host)),
             None => host.to_string(),
         };
 
@@ -231,6 +236,15 @@ impl Cli {
             Some(user) => format!("{user}@{host}"),
             None => host,
         })
+    }
+}
+
+fn format_host_with_brackets(host: &str) -> String {
+    let already_bracketed = host.starts_with('[') && host.ends_with(']');
+    if host.contains(':') && !already_bracketed {
+        format!("[{host}]")
+    } else {
+        host.to_string()
     }
 }
 
@@ -282,6 +296,39 @@ mod tests {
             cli.resolve_target().expect("target resolves"),
             "example.com"
         );
+    }
+
+    #[test]
+    fn brackets_ipv6_hosts_when_building_target_with_port() {
+        let cli = parse(&["rovik", "--host", "::1", "--port", "2222"]);
+        assert_eq!(cli.resolve_target().expect("target resolves"), "[::1]:2222");
+
+        let cli = parse(&[
+            "rovik",
+            "--host",
+            "2001:db8::1",
+            "--port",
+            "2200",
+            "--user",
+            "deploy",
+        ]);
+        assert_eq!(
+            cli.resolve_target().expect("target resolves"),
+            "deploy@[2001:db8::1]:2200"
+        );
+
+        let cli = parse(&["rovik", "--host", "[::1]", "--port", "2222"]);
+        assert_eq!(cli.resolve_target().expect("target resolves"), "[::1]:2222");
+
+        let cli = parse(&["rovik", "--host", "::1"]);
+        assert_eq!(cli.resolve_target().expect("target resolves"), "::1");
+    }
+
+    #[test]
+    fn rejects_zero_port() {
+        let result = Cli::try_parse_from(["rovik", "--host", "example.com", "--port", "0"]);
+
+        assert!(result.is_err());
     }
 
     #[test]

@@ -143,6 +143,17 @@ fn key_paths(config: &Config) -> Result<(Vec<PathBuf>, Option<PathBuf>)> {
     if config.openssh_cert_path().is_some() {
         return Err(auth_config_error("openssh_cert_path requires key_path"));
     }
+    if !config.identity_files().is_empty() {
+        return Ok((
+            config
+                .identity_files()
+                .iter()
+                .filter(|path| path.is_file())
+                .cloned()
+                .collect(),
+            None,
+        ));
+    }
     Ok((default_identity_paths(), None))
 }
 
@@ -506,6 +517,8 @@ fn auth_failed(tried: &[MethodKind], remaining: &russh::MethodSet) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+    use crate::ssh_config::ResolvedDestination;
     use russh::keys::Algorithm;
     use russh::keys::key::safe_rng;
     use russh::keys::ssh_key::LineEnding;
@@ -566,6 +579,58 @@ mod tests {
         std::fs::create_dir(directory.path().join("id_ed25519")).expect("dir creates");
 
         assert!(discover_default_identities(directory.path()).is_empty());
+    }
+
+    fn config_with_identities(identity_files: Vec<PathBuf>) -> Config {
+        Config::from_resolved(ResolvedDestination {
+            user: String::from("alice"),
+            host: String::from("example.com"),
+            port: 22,
+            identity_files,
+            proxy_jump: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn configured_identity_files_are_used_in_order_and_skip_missing_files() {
+        let directory = tempdir().expect("temp dir");
+        let first = directory.path().join("first");
+        let missing = directory.path().join("missing");
+        let second = directory.path().join("second");
+        std::fs::write(&first, "first").expect("first key writes");
+        std::fs::write(&second, "second").expect("second key writes");
+        let config = config_with_identities(vec![first.clone(), missing, second.clone()]);
+
+        let (paths, cert) = key_paths(&config).expect("key paths resolve");
+
+        assert_eq!(paths, vec![first, second]);
+        assert_eq!(cert, None);
+    }
+
+    #[test]
+    fn all_missing_configured_identities_do_not_fall_back_to_defaults() {
+        let directory = tempdir().expect("temp dir");
+        let config = config_with_identities(vec![directory.path().join("missing").to_path_buf()]);
+
+        let (paths, cert) = key_paths(&config).expect("key paths resolve");
+
+        assert!(paths.is_empty());
+        assert_eq!(cert, None);
+    }
+
+    #[test]
+    fn explicit_key_path_ignores_configured_identities_and_keeps_certificate() {
+        let directory = tempdir().expect("temp dir");
+        let configured = directory.path().join("configured");
+        std::fs::write(&configured, "configured").expect("configured key writes");
+        let mut config = config_with_identities(vec![configured]);
+        config.set_key_path(Some(String::from("explicit_key")));
+        config.set_openssh_cert_path(Some(String::from("explicit_cert")));
+
+        let (paths, cert) = key_paths(&config).expect("key paths resolve");
+
+        assert_eq!(paths, vec![PathBuf::from("explicit_key")]);
+        assert_eq!(cert, Some(PathBuf::from("explicit_cert")));
     }
 
     #[tokio::test]

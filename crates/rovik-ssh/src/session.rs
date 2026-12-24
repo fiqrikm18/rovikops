@@ -2,7 +2,9 @@ use crate::auth;
 use crate::client::SSHClient;
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::{ConnectOptions, Prompts};
+use crate::ssh_config::ResolvedDestination;
+use crate::target::parse_target;
+use crate::{ConnectOptions, KeyboardInteractiveHandler, Prompts};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use russh::ChannelMsg;
 use std::future::Future;
@@ -24,16 +26,18 @@ pub struct CommandOutput {
     pub exit_status: Option<u32>,
 }
 
-/// An authenticated SSH connection.
+/// An authenticated SSH connection, possibly tunneled through jump hosts.
 ///
-/// Creating a session owns host-key verification and authentication. Use
-/// [`execute`](Self::execute) to run a command, [`open_shell`](Self::open_shell)
-/// to run an interactive terminal session, and [`close`](Self::close) to
-/// disconnect. Call [`reconnect`](Self::reconnect) to build a fresh connection
-/// from the retained settings; operations never retry on their own. The handle
-/// can be shared for additional channels on the same connection.
+/// Creating a session owns config resolution, host-key verification, and
+/// authentication. Use [`execute`](Self::execute) to run a command,
+/// [`open_shell`](Self::open_shell) to run an interactive terminal session, and
+/// [`close`](Self::close) to disconnect. Call [`reconnect`](Self::reconnect) to
+/// build a fresh connection from the retained settings; operations never retry
+/// on their own. The handle can be shared for additional channels on the same
+/// connection.
 pub struct SshSession {
     session: russh::client::Handle<SSHClient>,
+    jumps: Vec<russh::client::Handle<SSHClient>>,
     settings: SessionSettings,
 }
 
@@ -41,13 +45,18 @@ impl SshSession {
     /// Connect to the configured target, verify its host key, and authenticate.
     ///
     /// `options` supplies the target, credentials, limits, and any prompts.
+    /// Config and target resolution failures surface before any network I/O.
     /// Prompt callbacks run on blocking worker threads. The lowered settings
     /// are retained for [`reconnect`](Self::reconnect).
     pub async fn connect(options: ConnectOptions) -> Result<Self> {
-        let settings = lower_options(options);
-        let session = settings.open_connection().await?;
+        let settings = lower_options(options)?;
+        let (session, jumps) = settings.open_connection().await?;
 
-        Ok(Self { session, settings })
+        Ok(Self {
+            session,
+            jumps,
+            settings,
+        })
     }
 
     /// Run a command without a PTY, capture its output, and return its exit
@@ -81,17 +90,17 @@ impl SshSession {
         }
     }
 
-    /// Open and authenticate a new connection using the retained settings.
+    /// Open and authenticate a new connection chain using the retained
+    /// settings.
     ///
-    /// On success the old connection is disconnected best effort and
-    /// replaced. On failure the old handle stays in place, though it may
-    /// already be dead.
+    /// On success the old target and jump connections are disconnected best
+    /// effort and replaced. On failure the old handles stay in place, though
+    /// they may already be dead.
     pub async fn reconnect(&mut self) -> Result<()> {
-        let session = self.settings.open_connection().await?;
-        let previous = std::mem::replace(&mut self.session, session);
-        let _ = previous
-            .disconnect(russh::Disconnect::ByApplication, "", "English")
-            .await;
+        let (session, jumps) = self.settings.open_connection().await?;
+        let previous_session = std::mem::replace(&mut self.session, session);
+        let previous_jumps = std::mem::replace(&mut self.jumps, jumps);
+        disconnect_chain(&previous_session, &previous_jumps).await;
 
         Ok(())
     }
@@ -196,20 +205,45 @@ impl SshSession {
 
     /// Disconnect from the server.
     ///
-    /// Returns an error if the disconnect request cannot be sent.
+    /// The target is disconnected first, then every jump connection in reverse
+    /// order on a best-effort basis. Returns an error if the target disconnect
+    /// request cannot be sent.
     pub async fn close(&self) -> Result<()> {
-        self.session
+        let result = self
+            .session
             .disconnect(russh::Disconnect::ByApplication, "", "English")
             .await
-            .map_err(|err| Error::remote("disconnect", err))?;
+            .map_err(|err| Error::remote("disconnect", err));
+        disconnect_jumps(&self.jumps).await;
+        result?;
 
         Ok(())
     }
 }
 
+async fn disconnect_jumps(jumps: &[russh::client::Handle<SSHClient>]) {
+    for jump in jumps.iter().rev() {
+        let _ = jump
+            .disconnect(russh::Disconnect::ByApplication, "", "English")
+            .await;
+    }
+}
+
+async fn disconnect_chain(
+    target: &russh::client::Handle<SSHClient>,
+    jumps: &[russh::client::Handle<SSHClient>],
+) {
+    let _ = target
+        .disconnect(russh::Disconnect::ByApplication, "", "English")
+        .await;
+    disconnect_jumps(jumps).await;
+}
+
 struct SessionSettings {
-    config: Config,
+    target: Config,
+    jumps: Vec<Config>,
     prompts: Prompts,
+    jump_keyboard_interactive: Option<KeyboardInteractiveHandler>,
     connect_timeout: Option<Duration>,
     auth_timeout: Option<Duration>,
     keepalive_interval: Option<Duration>,
@@ -225,27 +259,95 @@ impl SessionSettings {
         }
     }
 
-    async fn open_connection(&self) -> Result<russh::client::Handle<SSHClient>> {
-        let handler = SSHClient::new(
-            self.config.host().to_string(),
-            self.config.port(),
-            self.prompts.host_key_confirmation.clone(),
-        )?;
-        let mut session = run_with_timeout(self.connect_timeout, "connect", async {
-            russh::client::connect(
-                Arc::new(self.russh_config()),
-                self.config.to_socket_addrs(),
-                handler,
-            )
-            .await
-            .map_err(Error::from)
-        })
-        .await?;
+    fn jump_prompts(&self) -> Prompts {
+        Prompts {
+            password: self.prompts.password.clone(),
+            passphrase: self.prompts.passphrase.clone(),
+            keyboard_interactive: self.jump_keyboard_interactive.clone(),
+            host_key_confirmation: self.prompts.host_key_confirmation.clone(),
+        }
+    }
 
-        run_with_timeout(self.auth_timeout, "authenticate", async {
-            auth::authenticate(&mut session, &self.config, &self.prompts).await
+    async fn open_connection(
+        &self,
+    ) -> Result<(
+        russh::client::Handle<SSHClient>,
+        Vec<russh::client::Handle<SSHClient>>,
+    )> {
+        let mut jumps = Vec::with_capacity(self.jumps.len());
+        for jump in &self.jumps {
+            let connected = match self
+                .connect_hop(jump, jumps.last(), self.jump_prompts())
+                .await
+            {
+                Ok(handle) => handle,
+                Err(error) => {
+                    disconnect_jumps(&jumps).await;
+                    return Err(error);
+                }
+            };
+            jumps.push(connected);
+        }
+
+        let target = match self
+            .connect_hop(&self.target, jumps.last(), self.prompts.clone())
+            .await
+        {
+            Ok(handle) => handle,
+            Err(error) => {
+                disconnect_jumps(&jumps).await;
+                return Err(error);
+            }
+        };
+
+        Ok((target, jumps))
+    }
+
+    async fn connect_hop(
+        &self,
+        config: &Config,
+        via: Option<&russh::client::Handle<SSHClient>>,
+        prompts: Prompts,
+    ) -> Result<russh::client::Handle<SSHClient>> {
+        let handler = SSHClient::new(
+            config.host().to_string(),
+            config.port(),
+            prompts.host_key_confirmation.clone(),
+        )?;
+        let russh_config = Arc::new(self.russh_config());
+        let host = config.host().to_string();
+        let port = config.port();
+
+        let mut session = if let Some(via) = via {
+            run_with_timeout(self.connect_timeout, "connect", async move {
+                let channel = via
+                    .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
+                    .await
+                    .map_err(|err| Error::remote("open jump channel", err))?;
+                russh::client::connect_stream(russh_config, channel.into_stream(), handler)
+                    .await
+                    .map_err(Error::from)
+            })
+            .await?
+        } else {
+            run_with_timeout(self.connect_timeout, "connect", async move {
+                russh::client::connect(russh_config, (host, port), handler)
+                    .await
+                    .map_err(Error::from)
+            })
+            .await?
+        };
+
+        if let Err(error) = run_with_timeout(self.auth_timeout, "authenticate", async {
+            auth::authenticate(&mut session, config, &prompts).await
         })
-        .await?;
+        .await
+        {
+            let _ = session
+                .disconnect(russh::Disconnect::ByApplication, "", "English")
+                .await;
+            return Err(error);
+        }
 
         Ok(session)
     }
@@ -313,7 +415,7 @@ where
     }
 }
 
-fn lower_options(options: ConnectOptions) -> SessionSettings {
+fn lower_options(options: ConnectOptions) -> Result<SessionSettings> {
     let ConnectOptions {
         target,
         password,
@@ -324,13 +426,30 @@ fn lower_options(options: ConnectOptions) -> SessionSettings {
         auth_timeout,
         keepalive_interval,
         keepalive_max,
+        ssh_config,
         password_prompt,
         passphrase_prompt,
         keyboard_interactive_handler,
+        jump_keyboard_interactive_handler,
         host_key_confirmation_handler,
     } = options;
 
-    let mut config = Config::from_target(target);
+    let ssh_config = ssh_config.unwrap_or_default();
+    let parsed = parse_target(&target).map_err(|reason| Error::InvalidTarget {
+        target: target.clone(),
+        reason,
+    })?;
+    let resolved = match parsed {
+        None => ResolvedDestination::local_default(),
+        Some(parsed) => ssh_config.resolve_target(&parsed),
+    };
+    let jumps = resolved
+        .proxy_jump
+        .iter()
+        .map(|entry| Config::from_resolved(ssh_config.resolve_jump(entry)))
+        .collect();
+
+    let mut config = Config::from_resolved(resolved);
     if let Some(password) = password {
         config.set_password(password);
     }
@@ -347,14 +466,16 @@ fn lower_options(options: ConnectOptions) -> SessionSettings {
         host_key_confirmation: host_key_confirmation_handler,
     };
 
-    SessionSettings {
-        config,
+    Ok(SessionSettings {
+        target: config,
+        jumps,
         prompts,
+        jump_keyboard_interactive: jump_keyboard_interactive_handler,
         connect_timeout,
         auth_timeout,
         keepalive_interval,
         keepalive_max,
-    }
+    })
 }
 
 struct RawModeGuard;
@@ -590,9 +711,11 @@ mod tests {
             auth_timeout: None,
             keepalive_interval: None,
             keepalive_max: 3,
+            ssh_config: None,
             password_prompt: None,
             passphrase_prompt: None,
             keyboard_interactive_handler: None,
+            jump_keyboard_interactive_handler: None,
             host_key_confirmation_handler: None,
         }
     }
@@ -609,25 +732,29 @@ mod tests {
             auth_timeout: Some(Duration::from_secs(10)),
             keepalive_interval: Some(Duration::from_secs(15)),
             keepalive_max: 4,
+            ssh_config: None,
             password_prompt: None,
             passphrase_prompt: None,
             keyboard_interactive_handler: None,
+            jump_keyboard_interactive_handler: None,
             host_key_confirmation_handler: None,
-        });
+        })
+        .expect("options lower");
 
-        assert_eq!(settings.config.user(), "deploy");
-        assert_eq!(settings.config.host(), "example.com");
-        assert_eq!(settings.config.port(), 2222);
-        assert_eq!(settings.config.password(), Some("secret"));
-        assert_eq!(settings.config.key_path(), Some("id_ed25519"));
+        assert_eq!(settings.target.user(), "deploy");
+        assert_eq!(settings.target.host(), "example.com");
+        assert_eq!(settings.target.port(), 2222);
+        assert_eq!(settings.target.password(), Some("secret"));
+        assert_eq!(settings.target.key_path(), Some("id_ed25519"));
         assert_eq!(
-            settings.config.openssh_cert_path(),
+            settings.target.openssh_cert_path(),
             Some("id_ed25519-cert.pub")
         );
         assert_eq!(
-            settings.config.authenticate_method(),
+            settings.target.authenticate_method(),
             Some(russh::MethodKind::Password)
         );
+        assert!(settings.jumps.is_empty());
         assert_eq!(settings.connect_timeout, Some(Duration::from_secs(5)));
         assert_eq!(settings.auth_timeout, Some(Duration::from_secs(10)));
         assert_eq!(settings.keepalive_interval, Some(Duration::from_secs(15)));
@@ -642,6 +769,7 @@ mod tests {
         assert!(settings.prompts.passphrase.is_none());
         assert!(settings.prompts.keyboard_interactive.is_none());
         assert!(settings.prompts.host_key_confirmation.is_none());
+        assert!(settings.jump_keyboard_interactive.is_none());
     }
 
     #[test]
@@ -656,16 +784,213 @@ mod tests {
             auth_timeout: None,
             keepalive_interval: None,
             keepalive_max: 3,
+            ssh_config: None,
             password_prompt: Some(Arc::new(|_, _| Ok(String::from("password")))),
             passphrase_prompt: Some(Arc::new(|_| Ok(String::from("passphrase")))),
             keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
+            jump_keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             host_key_confirmation_handler: Some(Arc::new(|_| Ok(true))),
-        });
+        })
+        .expect("options lower");
 
         assert!(settings.prompts.password.is_some());
         assert!(settings.prompts.passphrase.is_some());
         assert!(settings.prompts.keyboard_interactive.is_some());
         assert!(settings.prompts.host_key_confirmation.is_some());
+        assert!(settings.jump_keyboard_interactive.is_some());
+    }
+
+    #[test]
+    fn lower_options_rejects_invalid_target() {
+        let mut options = options_for_test();
+        options.target = String::from("127.0.0.1:notaport");
+
+        let error = lower_options(options)
+            .err()
+            .expect("invalid target must fail");
+
+        match error {
+            Error::InvalidTarget { target, reason } => {
+                assert_eq!(target, "127.0.0.1:notaport");
+                assert!(reason.contains("port"), "unexpected reason: {reason}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn lower_options_resolves_ssh_config_and_isolates_jump_options() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("config");
+        std::fs::write(
+            &path,
+            "Host web\n\
+             \tHostName 10.0.0.5\n\
+             \tUser deploy\n\
+             \tPort 2222\n\
+             \tIdentityFile ~/.ssh/target_key\n\
+             \tProxyJump ops@bastion\n\
+             Host bastion\n\
+             \tHostName 10.0.0.2\n\
+             \tUser jump-user\n\
+             \tPort 2200\n\
+             \tIdentityFile ~/.ssh/jump_key\n\
+             \tProxyJump ignored\n",
+        )
+        .expect("config writes");
+        let ssh_config = crate::SshConfig::from_file(&path).expect("config parses");
+
+        let mut options = options_for_test();
+        options.target = String::from("web");
+        options.ssh_config = Some(ssh_config);
+        options.password = Some(String::from("target-secret"));
+        options.key_path = Some(String::from("explicit_key"));
+        options.openssh_cert_path = Some(String::from("explicit_cert"));
+        options.authenticate_method = Some(crate::AuthMethod::Password);
+        let settings = lower_options(options).expect("options lower");
+
+        let home = home::home_dir().expect("home directory");
+        assert_eq!(settings.target.host(), "10.0.0.5");
+        assert_eq!(settings.target.user(), "deploy");
+        assert_eq!(settings.target.port(), 2222);
+        assert_eq!(
+            settings.target.identity_files(),
+            &[home.join(".ssh").join("target_key")]
+        );
+        assert_eq!(settings.target.password(), Some("target-secret"));
+        assert_eq!(settings.target.key_path(), Some("explicit_key"));
+        assert_eq!(settings.target.openssh_cert_path(), Some("explicit_cert"));
+        assert_eq!(
+            settings.target.authenticate_method(),
+            Some(russh::MethodKind::Password)
+        );
+
+        assert_eq!(settings.jumps.len(), 1);
+        let jump = &settings.jumps[0];
+        assert_eq!(jump.host(), "10.0.0.2");
+        assert_eq!(jump.user(), "ops");
+        assert_eq!(jump.port(), 2200);
+        assert_eq!(jump.identity_files(), &[home.join(".ssh").join("jump_key")]);
+        assert_eq!(jump.password(), None);
+        assert_eq!(jump.key_path(), None);
+        assert_eq!(jump.openssh_cert_path(), None);
+        assert_eq!(jump.authenticate_method(), None);
+    }
+
+    #[test]
+    fn lower_options_explicit_target_values_override_config() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("config");
+        std::fs::write(
+            &path,
+            "Host web\n\
+             \tHostName 10.0.0.5\n\
+             \tUser deploy\n\
+             \tPort 2222\n",
+        )
+        .expect("config writes");
+        let ssh_config = crate::SshConfig::from_file(&path).expect("config parses");
+        let mut options = options_for_test();
+        options.target = String::from("explicit@web:2323");
+        options.ssh_config = Some(ssh_config);
+
+        let settings = lower_options(options).expect("options lower");
+
+        assert_eq!(settings.target.host(), "10.0.0.5");
+        assert_eq!(settings.target.user(), "explicit");
+        assert_eq!(settings.target.port(), 2323);
+    }
+
+    #[test]
+    fn lower_options_empty_target_skips_config_lookup() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("config");
+        std::fs::write(
+            &path,
+            "Host *\n\
+             \tHostName 10.0.0.5\n\
+             \tUser other\n\
+             \tPort 2222\n\
+             \tIdentityFile ~/.ssh/ignored\n\
+             \tProxyJump bastion\n",
+        )
+        .expect("config writes");
+        let ssh_config = crate::SshConfig::from_file(&path).expect("config parses");
+        let mut options = options_for_test();
+        options.target = String::from("  \t");
+        options.ssh_config = Some(ssh_config);
+
+        let settings = lower_options(options).expect("options lower");
+
+        assert_eq!(settings.target.host(), "127.0.0.1");
+        assert_eq!(settings.target.user(), "root");
+        assert_eq!(settings.target.port(), 22);
+        assert!(settings.target.identity_files().is_empty());
+        assert!(settings.jumps.is_empty());
+    }
+
+    #[test]
+    fn jump_prompts_use_only_the_jump_keyboard_interactive_handler() {
+        let target_handler: KeyboardInteractiveHandler =
+            Arc::new(|_| Ok(vec![String::from("target")]));
+        let jump_handler: KeyboardInteractiveHandler = Arc::new(|_| Ok(vec![String::from("jump")]));
+        let password_prompt: crate::PasswordPrompt = Arc::new(|_, _| Ok(String::from("password")));
+        let passphrase_prompt: crate::PassphrasePrompt =
+            Arc::new(|_| Ok(String::from("passphrase")));
+        let host_key_confirmation: crate::HostKeyConfirmationHandler = Arc::new(|_| Ok(false));
+        let mut options = options_for_test();
+        options.password_prompt = Some(password_prompt.clone());
+        options.passphrase_prompt = Some(passphrase_prompt.clone());
+        options.keyboard_interactive_handler = Some(target_handler.clone());
+        options.jump_keyboard_interactive_handler = Some(jump_handler.clone());
+        options.host_key_confirmation_handler = Some(host_key_confirmation.clone());
+
+        let settings = lower_options(options).expect("options lower");
+        let target_prompts = settings.prompts.clone();
+        let jump_prompts = settings.jump_prompts();
+
+        assert!(Arc::ptr_eq(
+            target_prompts
+                .keyboard_interactive
+                .as_ref()
+                .expect("target handler"),
+            &target_handler
+        ));
+        assert!(Arc::ptr_eq(
+            jump_prompts
+                .keyboard_interactive
+                .as_ref()
+                .expect("jump handler"),
+            &jump_handler
+        ));
+        assert!(Arc::ptr_eq(
+            target_prompts
+                .password
+                .as_ref()
+                .expect("target password prompt"),
+            &password_prompt
+        ));
+        assert!(Arc::ptr_eq(
+            jump_prompts
+                .password
+                .as_ref()
+                .expect("jump password prompt"),
+            &password_prompt
+        ));
+        assert!(Arc::ptr_eq(
+            jump_prompts
+                .passphrase
+                .as_ref()
+                .expect("jump passphrase prompt"),
+            &passphrase_prompt
+        ));
+        assert!(Arc::ptr_eq(
+            jump_prompts
+                .host_key_confirmation
+                .as_ref()
+                .expect("jump host key handler"),
+            &host_key_confirmation
+        ));
     }
 
     #[test]
@@ -676,7 +1001,7 @@ mod tests {
         options.connect_timeout = Some(Duration::from_secs(3));
         options.auth_timeout = Some(Duration::from_secs(7));
 
-        let settings = lower_options(options);
+        let settings = lower_options(options).expect("options lower");
         let first = settings.russh_config();
         let second = settings.russh_config();
 

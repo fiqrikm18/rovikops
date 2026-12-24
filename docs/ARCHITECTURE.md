@@ -53,8 +53,9 @@ Modules are listed in the crate docs and land in this order:
 
 - `rovik-core::error` and `rovik-core::provider` landed with SSH.
   Shared inventory types land when a second integration needs them.
-- `rovik-ssh` owns SSH config, `known_hosts`, authentication,
-  interactive shell sessions, and non-interactive command execution.
+- `rovik-ssh` owns SSH config and target resolution, `known_hosts`,
+  authentication, jump chains, interactive shell sessions, and
+  non-interactive command execution.
 - `rovik-cli` subcommands grow as integrations land. It starts with
   the SSH shell and `--command` mode.
 
@@ -91,6 +92,7 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-23 | First-run credential prompts and unknown-host approval use callbacks on `ConnectOptions` | Keeps `rovik-ssh` free of terminal assumptions. Callers without handlers keep fail-closed host-key rejection and skip prompting. |
 | 2026-12-24 | Export `SshSession` with `connect`, `open_shell`, and `close`; keep `connect` as a one-shot convenience | Future SFTP and command execution reuse one authenticated connection. The terminal shell loop stays in `open_shell` until a GUI needs an event API. |
 | 2026-12-24 | Buffer non-interactive command output and exit status; reconnect only on explicit request; bound connect and auth phases with caller-configured timeouts and keepalives | Buffered output fits one-shot callers and keeps channel lifecycle inside `rovik-ssh`. Explicit reconnect avoids replaying commands with side effects after a disconnect. Timeouts wrap each whole phase, including prompts, and keepalives map to russh client config. |
+| 2026-12-24 | Resolve SSH config and targets inside `rovik-ssh`; tunnel `ProxyJump` hops over `direct-tcpip` channels; pass config from front ends as a snapshot | Every front end shares one target grammar, host matching, identity ordering, and jump chain. Loading `~/.ssh/config` in the library would hide machine-dependent input and leave no per-call disable switch. Authenticated jump hops keep host-key checks and prompts owned by the library without spawning `ssh -W` or adding dependencies. |
 
 ## Open questions
 

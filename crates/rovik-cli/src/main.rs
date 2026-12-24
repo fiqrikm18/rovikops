@@ -19,6 +19,7 @@ use std::process::ExitCode;
 async fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     let target = cli.resolve_target()?;
+    let ssh_config = rovik_ssh::SshConfig::load_default()?;
 
     if cli.debug() {
         eprintln!("connecting to {target}");
@@ -35,9 +36,11 @@ async fn main() -> anyhow::Result<ExitCode> {
         auth_timeout: cli.auth_timeout(),
         keepalive_interval: cli.keepalive_interval(),
         keepalive_max: cli.keepalive_max(),
+        ssh_config: Some(ssh_config),
         password_prompt: Some(password_prompt()),
         passphrase_prompt: Some(passphrase_prompt()),
         keyboard_interactive_handler: Some(keyboard_interactive_handler(password)),
+        jump_keyboard_interactive_handler: Some(keyboard_interactive_handler(None)),
         host_key_confirmation_handler: Some(host_key_confirmation_handler()),
     };
 

@@ -1,6 +1,7 @@
 //! SSH integration error type.
 
 use rovik_core::Error as CoreError;
+use std::path::{Path, PathBuf};
 
 /// Errors from SSH operations.
 ///
@@ -63,6 +64,33 @@ pub enum Error {
         /// Why the certificate was rejected.
         reason: String,
     },
+
+    /// A target string was not valid SSH destination syntax.
+    #[error("invalid target {target:?}: {reason}")]
+    InvalidTarget {
+        /// The original target string.
+        target: String,
+        /// Why parsing failed.
+        reason: String,
+    },
+
+    /// An SSH config file could not be read or parsed.
+    #[error("{}", format_invalid_config(.path, .line, .message))]
+    InvalidConfig {
+        /// Path to the config file.
+        path: PathBuf,
+        /// One-based line number when the failure is tied to a line.
+        line: Option<usize>,
+        /// What went wrong.
+        message: String,
+    },
+}
+
+fn format_invalid_config(path: &Path, line: &Option<usize>, message: &str) -> String {
+    match line {
+        Some(line) => format!("invalid SSH config {}:{line}: {message}", path.display()),
+        None => format!("invalid SSH config {}: {message}", path.display()),
+    }
 }
 
 impl Error {
