@@ -1,8 +1,8 @@
-use crate::Prompts;
 use crate::auth;
 use crate::client::SSHClient;
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::{ConnectOptions, Prompts};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use russh::ChannelMsg;
 use std::io;
@@ -12,14 +12,24 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
-pub(crate) struct Session {
+/// An authenticated SSH connection.
+///
+/// Creating a session owns host-key verification and authentication. Use
+/// [`open_shell`](Self::open_shell) to run an interactive terminal session and
+/// [`close`](Self::close) to disconnect. The handle can be shared for
+/// additional channels on the same connection.
+pub struct SshSession {
     session: russh::client::Handle<SSHClient>,
 }
 
-impl Session {
-    pub async fn connect(client_config: Config, prompts: Prompts) -> Result<Self> {
-        let config = russh::client::Config::default();
-        let config = Arc::new(config);
+impl SshSession {
+    /// Connect to the configured target, verify its host key, and authenticate.
+    ///
+    /// `options` supplies the target, credentials, and any prompts. Prompt
+    /// callbacks run on blocking worker threads.
+    pub async fn connect(options: ConnectOptions) -> Result<Self> {
+        let (client_config, prompts) = lower_options(options);
+        let config = Arc::new(russh::client::Config::default());
         let sh = SSHClient::new(
             client_config.host().to_string(),
             client_config.port(),
@@ -34,7 +44,12 @@ impl Session {
         Ok(Self { session })
     }
 
-    pub async fn shell(&mut self) -> Result<()> {
+    /// Open a PTY-backed shell channel and run it on the local terminal until
+    /// the remote shell closes.
+    ///
+    /// The local terminal enters raw mode for the duration of this call and is
+    /// restored on return or error.
+    pub async fn open_shell(&self) -> Result<()> {
         #[cfg(windows)]
         let _ = crossterm::ansi_support::supports_ansi();
 
@@ -127,7 +142,10 @@ impl Session {
         Ok(())
     }
 
-    pub async fn close(&mut self) -> Result<()> {
+    /// Disconnect from the server.
+    ///
+    /// Returns an error if the disconnect request cannot be sent.
+    pub async fn close(&self) -> Result<()> {
         self.session
             .disconnect(russh::Disconnect::ByApplication, "", "English")
             .await
@@ -135,6 +153,39 @@ impl Session {
 
         Ok(())
     }
+}
+
+fn lower_options(options: ConnectOptions) -> (Config, Prompts) {
+    let ConnectOptions {
+        target,
+        password,
+        key_path,
+        openssh_cert_path,
+        authenticate_method,
+        password_prompt,
+        passphrase_prompt,
+        keyboard_interactive_handler,
+        host_key_confirmation_handler,
+    } = options;
+
+    let mut config = Config::from_target(target);
+    if let Some(password) = password {
+        config.set_password(password);
+    }
+    config.set_key_path(key_path);
+    config.set_openssh_cert_path(openssh_cert_path);
+    if let Some(method) = authenticate_method {
+        config.set_authenticate_method(Some(method.into()));
+    }
+
+    let prompts = Prompts {
+        password: password_prompt,
+        passphrase: passphrase_prompt,
+        keyboard_interactive: keyboard_interactive_handler,
+        host_key_confirmation: host_key_confirmation_handler,
+    };
+
+    (config, prompts)
 }
 
 struct RawModeGuard;
@@ -357,5 +408,55 @@ mod tests {
         event.kind = KeyEventKind::Release;
 
         assert_eq!(key_event_to_bytes(event), None);
+    }
+
+    #[test]
+    fn lower_options_preserves_config_fields() {
+        let (config, prompts) = lower_options(ConnectOptions {
+            target: String::from("deploy@example.com:2222"),
+            password: Some(String::from("secret")),
+            key_path: Some(String::from("id_ed25519")),
+            openssh_cert_path: Some(String::from("id_ed25519-cert.pub")),
+            authenticate_method: Some(crate::AuthMethod::Password),
+            password_prompt: None,
+            passphrase_prompt: None,
+            keyboard_interactive_handler: None,
+            host_key_confirmation_handler: None,
+        });
+
+        assert_eq!(config.user(), "deploy");
+        assert_eq!(config.host(), "example.com");
+        assert_eq!(config.port(), 2222);
+        assert_eq!(config.password(), Some("secret"));
+        assert_eq!(config.key_path(), Some("id_ed25519"));
+        assert_eq!(config.openssh_cert_path(), Some("id_ed25519-cert.pub"));
+        assert_eq!(
+            config.authenticate_method(),
+            Some(russh::MethodKind::Password)
+        );
+        assert!(prompts.password.is_none());
+        assert!(prompts.passphrase.is_none());
+        assert!(prompts.keyboard_interactive.is_none());
+        assert!(prompts.host_key_confirmation.is_none());
+    }
+
+    #[test]
+    fn lower_options_moves_prompt_callbacks() {
+        let (_, prompts) = lower_options(ConnectOptions {
+            target: String::from("alice@example.com"),
+            password: None,
+            key_path: None,
+            openssh_cert_path: None,
+            authenticate_method: None,
+            password_prompt: Some(Arc::new(|_, _| Ok(String::from("password")))),
+            passphrase_prompt: Some(Arc::new(|_| Ok(String::from("passphrase")))),
+            keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
+            host_key_confirmation_handler: Some(Arc::new(|_| Ok(true))),
+        });
+
+        assert!(prompts.password.is_some());
+        assert!(prompts.passphrase.is_some());
+        assert!(prompts.keyboard_interactive.is_some());
+        assert!(prompts.host_key_confirmation.is_some());
     }
 }

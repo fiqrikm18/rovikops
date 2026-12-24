@@ -1,8 +1,8 @@
 //! SSH integration for Rovik.
 //!
 //! Owns SSH connection options, host-key verification, authentication, and
-//! interactive shell sessions. Front ends call this crate through [`connect`].
-//! Shared vocabulary lives in `rovik-core`.
+//! interactive shell sessions. Front ends call this crate through [`connect`]
+//! or [`SshSession`]. Shared vocabulary lives in `rovik-core`.
 
 mod auth;
 mod client;
@@ -12,9 +12,8 @@ mod known_hosts;
 mod session;
 
 pub use error::{Error, Result};
+pub use session::SshSession;
 
-use crate::config::Config;
-use crate::session::Session;
 use rovik_core::{Capability, Provider};
 use std::fmt;
 use std::io;
@@ -114,7 +113,7 @@ pub(crate) struct Prompts {
     pub host_key_confirmation: Option<HostKeyConfirmationHandler>,
 }
 
-/// Connection parameters for [`connect`].
+/// Connection parameters for [`connect`] and [`SshSession::connect`].
 #[derive(Clone)]
 pub struct ConnectOptions {
     /// Target in `<user>@<host>:<port>` form.
@@ -179,24 +178,8 @@ impl fmt::Debug for ConnectOptions {
 
 /// Connect to an SSH target and run an interactive shell using the provided options.
 pub async fn connect(options: ConnectOptions) -> Result<()> {
-    let mut config = Config::from_target(options.target.clone());
-    if let Some(password) = &options.password {
-        config.set_password(password.clone());
-    }
-    config.set_key_path(options.key_path.clone());
-    config.set_openssh_cert_path(options.openssh_cert_path.clone());
-    if let Some(method) = options.authenticate_method {
-        config.set_authenticate_method(Some(method.into()));
-    }
-    let prompts = Prompts {
-        password: options.password_prompt,
-        passphrase: options.passphrase_prompt,
-        keyboard_interactive: options.keyboard_interactive_handler,
-        host_key_confirmation: options.host_key_confirmation_handler,
-    };
-
-    let mut session = Session::connect(config, prompts).await?;
-    let shell_result = session.shell().await;
+    let session = SshSession::connect(options).await?;
+    let shell_result = session.open_shell().await;
     let close_result = session.close().await;
     shell_result?;
     close_result?;
