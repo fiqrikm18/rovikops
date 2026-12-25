@@ -1,7 +1,6 @@
 use crate::HostKeyConfirmationHandler;
 use crate::error::Error;
 use crate::known_hosts::verify_or_confirm_server_key;
-use home::home_dir;
 use russh::keys::PublicKeyOrCertificate;
 use std::path::PathBuf;
 
@@ -83,18 +82,12 @@ impl SSHClient {
         host: String,
         port: u16,
         host_key_confirmation_handler: Option<HostKeyConfirmationHandler>,
+        known_hosts_path: PathBuf,
     ) -> crate::Result<Self> {
-        let home = home_dir().ok_or_else(|| {
-            Error::remote(
-                "resolve home directory",
-                std::io::Error::new(std::io::ErrorKind::NotFound, "home directory is not set"),
-            )
-        })?;
-
         Ok(Self {
             host,
             port,
-            known_hosts_path: home.join(".ssh").join("known_hosts"),
+            known_hosts_path,
             host_key_confirmation_handler,
         })
     }

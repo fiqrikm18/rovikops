@@ -15,14 +15,17 @@ mod session;
 mod ssh_config;
 mod target;
 
-pub use error::{Error, Result};
+#[cfg(test)]
+mod test_server;
+
+pub use error::{Error, Result, TimeoutPhase};
 pub use session::{CommandOutput, SshSession};
 pub use ssh_config::SshConfig;
 
 use rovik_core::{Capability, Provider};
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,6 +173,9 @@ pub struct ConnectOptions {
     /// Confirmation for a plain host key missing from `known_hosts`. Without
     /// one, unknown hosts stay rejected with [`Error::UnknownHostKey`].
     pub host_key_confirmation_handler: Option<HostKeyConfirmationHandler>,
+    /// Path to the `known_hosts` file used for host-key verification and
+    /// approved-key appends. `None` uses `~/.ssh/known_hosts`.
+    pub known_hosts_path: Option<PathBuf>,
 }
 
 impl fmt::Debug for ConnectOptions {
@@ -215,6 +221,7 @@ impl fmt::Debug for ConnectOptions {
                     .as_ref()
                     .map(|_| "<handler>"),
             )
+            .field("known_hosts_path", &self.known_hosts_path)
             .finish()
     }
 }
@@ -254,6 +261,16 @@ impl From<AuthMethod> for russh::MethodKind {
     }
 }
 
+impl std::fmt::Display for AuthMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuthMethod::PublicKey => f.write_str("publickey"),
+            AuthMethod::Password => f.write_str("password"),
+            AuthMethod::KeyboardInteractive => f.write_str("keyboard-interactive"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,12 +304,40 @@ mod tests {
             keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             jump_keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             host_key_confirmation_handler: Some(Arc::new(|_| Ok(false))),
+            known_hosts_path: Some(PathBuf::from("isolated/known_hosts")),
         };
 
         let debug = format!("{options:?}");
 
         assert!(debug.contains("<redacted>"));
         assert!(debug.contains("<handler>"));
+        assert!(debug.contains("isolated/known_hosts"));
         assert!(!debug.contains("secret-password"));
+    }
+
+    #[test]
+    fn auth_method_display_and_method_kind_mapping_are_stable() {
+        let cases = [
+            (
+                AuthMethod::PublicKey,
+                "publickey",
+                russh::MethodKind::PublicKey,
+            ),
+            (
+                AuthMethod::Password,
+                "password",
+                russh::MethodKind::Password,
+            ),
+            (
+                AuthMethod::KeyboardInteractive,
+                "keyboard-interactive",
+                russh::MethodKind::KeyboardInteractive,
+            ),
+        ];
+
+        for (method, name, kind) in cases {
+            assert_eq!(method.to_string(), name);
+            assert_eq!(russh::MethodKind::from(method), kind);
+        }
     }
 }

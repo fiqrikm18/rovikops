@@ -42,6 +42,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         keyboard_interactive_handler: Some(keyboard_interactive_handler(password)),
         jump_keyboard_interactive_handler: Some(keyboard_interactive_handler(None)),
         host_key_confirmation_handler: Some(host_key_confirmation_handler()),
+        known_hosts_path: None,
     };
 
     if let Some(command) = cli.command() {

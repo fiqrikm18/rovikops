@@ -1,18 +1,20 @@
 use crate::auth;
 use crate::client::SSHClient;
 use crate::config::Config;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, TimeoutPhase};
 use crate::ssh_config::ResolvedDestination;
 use crate::target::parse_target;
 use crate::{ConnectOptions, KeyboardInteractiveHandler, Prompts};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use home::home_dir;
 use russh::ChannelMsg;
 use std::future::Future;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 /// Captured output and remote exit status from a non-interactive command.
@@ -118,89 +120,39 @@ impl SshSession {
         let (cols, rows) = terminal_size();
         let term = std::env::var("TERM").unwrap_or_else(|_| String::from("xterm-256color"));
 
-        let mut channel = self
+        let mut channel = self.open_shell_channel(&term, cols, rows).await?;
+
+        let (mut local_events, _terminal_input) = spawn_input_thread()?;
+        let mut stdout = tokio::io::stdout();
+        let mut stderr = tokio::io::stderr();
+
+        run_shell_loop(&mut channel, &mut local_events, &mut stdout, &mut stderr).await
+    }
+
+    /// Open a session channel, request a PTY, and request a shell.
+    ///
+    /// Returns the opened channel ready for the shell loop. The caller owns
+    /// terminal setup and teardown.
+    async fn open_shell_channel(
+        &self,
+        term: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<russh::Channel<russh::client::Msg>> {
+        let channel = self
             .session
             .channel_open_session()
             .await
             .map_err(|err| Error::remote("open shell channel", err))?;
         channel
-            .request_pty(false, &term, u32::from(cols), u32::from(rows), 0, 0, &[])
+            .request_pty(false, term, u32::from(cols), u32::from(rows), 0, 0, &[])
             .await
             .map_err(|err| Error::remote("request pty", err))?;
         channel
             .request_shell(true)
             .await
             .map_err(|err| Error::remote("request shell", err))?;
-
-        let (mut local_events, _terminal_input) = spawn_input_thread()?;
-        let mut stdout = tokio::io::stdout();
-        let mut stderr = tokio::io::stderr();
-
-        loop {
-            tokio::select! {
-                event = local_events.recv() => match event {
-                    Some(LocalEvent::Input(bytes)) => {
-                        channel
-                            .data(&bytes[..])
-                            .await
-                            .map_err(|err| Error::remote("send shell input", err))?;
-                    }
-                    Some(LocalEvent::Resize(cols, rows)) => {
-                        channel
-                            .window_change(u32::from(cols), u32::from(rows), 0, 0)
-                            .await
-                            .map_err(|err| Error::remote("resize shell pty", err))?;
-                    }
-                    Some(LocalEvent::Error(err)) => {
-                        return Err(Error::remote("read terminal input", err));
-                    }
-                    None => {
-                        return Err(Error::remote(
-                            "read terminal input",
-                            io::Error::new(
-                                io::ErrorKind::UnexpectedEof,
-                                "terminal input thread stopped",
-                            ),
-                        ));
-                    }
-                },
-                msg = channel.wait() => match msg {
-                    Some(ChannelMsg::Data { data }) => {
-                        stdout
-                            .write_all(&data)
-                            .await
-                            .map_err(|err| Error::remote("write shell output", err))?;
-                        stdout
-                            .flush()
-                            .await
-                            .map_err(|err| Error::remote("flush shell output", err))?;
-                    }
-                    Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        stderr
-                            .write_all(&data)
-                            .await
-                            .map_err(|err| Error::remote("write shell error output", err))?;
-                        stderr
-                            .flush()
-                            .await
-                            .map_err(|err| Error::remote("flush shell error output", err))?;
-                    }
-                    Some(ChannelMsg::Failure) => {
-                        return Err(Error::remote(
-                            "request shell",
-                            io::Error::new(
-                                io::ErrorKind::PermissionDenied,
-                                "server rejected shell request",
-                            ),
-                        ));
-                    }
-                    Some(ChannelMsg::Close) | None => break,
-                    Some(_) => {}
-                },
-            }
-        }
-
-        Ok(())
+        Ok(channel)
     }
 
     /// Disconnect from the server.
@@ -219,6 +171,82 @@ impl SshSession {
 
         Ok(())
     }
+}
+
+async fn run_shell_loop<O, E>(
+    channel: &mut russh::Channel<russh::client::Msg>,
+    local_events: &mut mpsc::UnboundedReceiver<LocalEvent>,
+    stdout: &mut O,
+    stderr: &mut E,
+) -> Result<()>
+where
+    O: AsyncWrite + Unpin,
+    E: AsyncWrite + Unpin,
+{
+    loop {
+        tokio::select! {
+            event = local_events.recv() => match event {
+                Some(LocalEvent::Input(bytes)) => {
+                    channel
+                        .data(&bytes[..])
+                        .await
+                        .map_err(|err| Error::remote("send shell input", err))?;
+                }
+                Some(LocalEvent::Resize(cols, rows)) => {
+                    channel
+                        .window_change(u32::from(cols), u32::from(rows), 0, 0)
+                        .await
+                        .map_err(|err| Error::remote("resize shell pty", err))?;
+                }
+                Some(LocalEvent::Error(err)) => {
+                    return Err(Error::remote("read terminal input", err));
+                }
+                None => {
+                    return Err(Error::remote(
+                        "read terminal input",
+                        io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "terminal input thread stopped",
+                        ),
+                    ));
+                }
+            },
+            msg = channel.wait() => match msg {
+                Some(ChannelMsg::Data { data }) => {
+                    stdout
+                        .write_all(&data)
+                        .await
+                        .map_err(|err| Error::remote("write shell output", err))?;
+                    stdout
+                        .flush()
+                        .await
+                        .map_err(|err| Error::remote("flush shell output", err))?;
+                }
+                Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    stderr
+                        .write_all(&data)
+                        .await
+                        .map_err(|err| Error::remote("write shell error output", err))?;
+                    stderr
+                        .flush()
+                        .await
+                        .map_err(|err| Error::remote("flush shell error output", err))?;
+                }
+                Some(ChannelMsg::Failure) => {
+                    return Err(Error::remote(
+                        "request shell",
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "server rejected shell request",
+                        ),
+                    ));
+                }
+                Some(ChannelMsg::Close) | None => break,
+                Some(_) => {}
+            },
+        }
+    }
+    Ok(())
 }
 
 async fn disconnect_jumps(jumps: &[russh::client::Handle<SSHClient>]) {
@@ -248,6 +276,7 @@ struct SessionSettings {
     auth_timeout: Option<Duration>,
     keepalive_interval: Option<Duration>,
     keepalive_max: usize,
+    known_hosts_path: PathBuf,
 }
 
 impl SessionSettings {
@@ -313,34 +342,52 @@ impl SessionSettings {
             config.host().to_string(),
             config.port(),
             prompts.host_key_confirmation.clone(),
+            self.known_hosts_path.clone(),
         )?;
         let russh_config = Arc::new(self.russh_config());
         let host = config.host().to_string();
+        let host_str = host.as_str();
         let port = config.port();
 
         let mut session = if let Some(via) = via {
-            run_with_timeout(self.connect_timeout, "connect", async move {
-                let channel = via
-                    .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
-                    .await
-                    .map_err(|err| Error::remote("open jump channel", err))?;
-                russh::client::connect_stream(russh_config, channel.into_stream(), handler)
-                    .await
-                    .map_err(Error::from)
-            })
+            run_with_timeout(
+                self.connect_timeout,
+                TimeoutPhase::Connect,
+                host_str,
+                port,
+                async move {
+                    let channel = via
+                        .channel_open_direct_tcpip(host_str, u32::from(port), "127.0.0.1", 0)
+                        .await
+                        .map_err(|err| Error::remote("open jump channel", err))?;
+                    russh::client::connect_stream(russh_config, channel.into_stream(), handler)
+                        .await
+                        .map_err(Error::from)
+                },
+            )
             .await?
         } else {
-            run_with_timeout(self.connect_timeout, "connect", async move {
-                russh::client::connect(russh_config, (host, port), handler)
-                    .await
-                    .map_err(Error::from)
-            })
+            run_with_timeout(
+                self.connect_timeout,
+                TimeoutPhase::Connect,
+                host_str,
+                port,
+                async move {
+                    russh::client::connect(russh_config, (host_str, port), handler)
+                        .await
+                        .map_err(Error::from)
+                },
+            )
             .await?
         };
 
-        if let Err(error) = run_with_timeout(self.auth_timeout, "authenticate", async {
-            auth::authenticate(&mut session, config, &prompts).await
-        })
+        if let Err(error) = run_with_timeout(
+            self.auth_timeout,
+            TimeoutPhase::Authenticate,
+            host_str,
+            port,
+            auth::authenticate(&mut session, config, &prompts),
+        )
         .await
         {
             let _ = session
@@ -396,7 +443,9 @@ fn handle_command_message(
 
 async fn run_with_timeout<T, F>(
     timeout: Option<Duration>,
-    context: &'static str,
+    phase: TimeoutPhase,
+    host: &str,
+    port: u16,
     future: F,
 ) -> Result<T>
 where
@@ -408,10 +457,12 @@ where
 
     match tokio::time::timeout(timeout, future).await {
         Ok(result) => result,
-        Err(_) => Err(Error::remote(
-            context,
-            io::Error::new(io::ErrorKind::TimedOut, "timed out"),
-        )),
+        Err(_) => Err(Error::Timeout {
+            phase,
+            host: host.to_string(),
+            port,
+            timeout,
+        }),
     }
 }
 
@@ -432,6 +483,7 @@ fn lower_options(options: ConnectOptions) -> Result<SessionSettings> {
         keyboard_interactive_handler,
         jump_keyboard_interactive_handler,
         host_key_confirmation_handler,
+        known_hosts_path,
     } = options;
 
     let ssh_config = ssh_config.unwrap_or_default();
@@ -466,6 +518,18 @@ fn lower_options(options: ConnectOptions) -> Result<SessionSettings> {
         host_key_confirmation: host_key_confirmation_handler,
     };
 
+    let known_hosts_path = match known_hosts_path {
+        Some(path) => path,
+        None => home_dir()
+            .map(|home| home.join(".ssh").join("known_hosts"))
+            .ok_or_else(|| {
+                Error::remote(
+                    "resolve home directory",
+                    io::Error::new(io::ErrorKind::NotFound, "home directory is not set"),
+                )
+            })?,
+    };
+
     Ok(SessionSettings {
         target: config,
         jumps,
@@ -475,6 +539,7 @@ fn lower_options(options: ConnectOptions) -> Result<SessionSettings> {
         auth_timeout,
         keepalive_interval,
         keepalive_max,
+        known_hosts_path,
     })
 }
 
@@ -647,6 +712,13 @@ fn f_key_sequence(number: u8) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_server::{ServerConfig, TestServer, known_hosts_line};
+    use russh::keys::key::safe_rng;
+    use russh::keys::ssh_key::LineEnding;
+    use russh::keys::{Algorithm, PrivateKey};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tempfile::TempDir;
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, modifiers)
@@ -717,6 +789,7 @@ mod tests {
             keyboard_interactive_handler: None,
             jump_keyboard_interactive_handler: None,
             host_key_confirmation_handler: None,
+            known_hosts_path: Some(PathBuf::from("test_known_hosts_not_used")),
         }
     }
 
@@ -738,10 +811,15 @@ mod tests {
             keyboard_interactive_handler: None,
             jump_keyboard_interactive_handler: None,
             host_key_confirmation_handler: None,
+            known_hosts_path: Some(PathBuf::from("explicit_known_hosts")),
         })
         .expect("options lower");
 
         assert_eq!(settings.target.user(), "deploy");
+        assert_eq!(
+            settings.known_hosts_path,
+            PathBuf::from("explicit_known_hosts")
+        );
         assert_eq!(settings.target.host(), "example.com");
         assert_eq!(settings.target.port(), 2222);
         assert_eq!(settings.target.password(), Some("secret"));
@@ -790,6 +868,7 @@ mod tests {
             keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             jump_keyboard_interactive_handler: Some(Arc::new(|_| Ok(Vec::new()))),
             host_key_confirmation_handler: Some(Arc::new(|_| Ok(true))),
+            known_hosts_path: Some(PathBuf::from("test_known_hosts")),
         })
         .expect("options lower");
 
@@ -1088,18 +1167,22 @@ mod tests {
 
     #[tokio::test]
     async fn timeout_helper_without_limit_returns_future_result() {
-        let value = run_with_timeout(None, "connect", async { Ok(7) })
-            .await
-            .expect("future result");
+        let value = run_with_timeout(None, TimeoutPhase::Connect, "localhost", 22, async {
+            Ok(7)
+        })
+        .await
+        .expect("future result");
 
         assert_eq!(value, 7);
     }
 
     #[tokio::test]
-    async fn timeout_helper_reports_timed_out_source() {
+    async fn timeout_helper_reports_typed_timeout() {
         let result = run_with_timeout(
             Some(Duration::from_millis(10)),
-            "connect",
+            TimeoutPhase::Connect,
+            "localhost",
+            22,
             std::future::pending::<Result<()>>(),
         )
         .await;
@@ -1107,10 +1190,21 @@ mod tests {
         let Err(error) = result else {
             panic!("pending future must time out");
         };
-        assert!(error.to_string().starts_with("connect:"));
-        let source = std::error::Error::source(&error).expect("timeout source");
-        let io_error = source.downcast_ref::<io::Error>().expect("io error source");
-        assert_eq!(io_error.kind(), io::ErrorKind::TimedOut);
+        assert!(error.to_string().starts_with("connect timeout"));
+        match error {
+            Error::Timeout {
+                phase,
+                host,
+                port,
+                timeout,
+            } => {
+                assert_eq!(phase, TimeoutPhase::Connect);
+                assert_eq!(host, "localhost");
+                assert_eq!(port, 22);
+                assert_eq!(timeout, Duration::from_millis(10));
+            }
+            other => panic!("expected Error::Timeout, got {other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -1138,9 +1232,216 @@ mod tests {
             panic!("stalled listener must time out");
         };
         assert!(elapsed < Duration::from_secs(2), "timeout took {elapsed:?}");
-        assert!(error.to_string().starts_with("connect:"));
-        let source = std::error::Error::source(&error).expect("timeout source");
-        let io_error = source.downcast_ref::<io::Error>().expect("io error source");
-        assert_eq!(io_error.kind(), io::ErrorKind::TimedOut);
+        match error {
+            Error::Timeout {
+                phase,
+                host,
+                port,
+                timeout,
+            } => {
+                assert_eq!(phase, TimeoutPhase::Connect);
+                assert_eq!(host, address.ip().to_string());
+                assert_eq!(port, address.port());
+                assert_eq!(timeout, Duration::from_millis(100));
+            }
+            other => panic!("expected Error::Timeout, got {other:?}"),
+        }
+    }
+
+    struct RecordingWriter {
+        bytes: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl RecordingWriter {
+        fn new() -> Self {
+            Self {
+                bytes: Vec::new(),
+                flushes: 0,
+            }
+        }
+    }
+
+    impl AsyncWrite for RecordingWriter {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let this = self.get_mut();
+            this.bytes.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            self.get_mut().flushes += 1;
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    async fn connect_for_shell(
+        directory: &TempDir,
+        config: ServerConfig,
+    ) -> (Arc<TestServer>, SshSession) {
+        let key = PrivateKey::random(&mut safe_rng(), Algorithm::Ed25519).expect("key generation");
+        let key_path = directory.path().join("id_ed25519");
+        std::fs::write(
+            &key_path,
+            key.to_openssh(LineEnding::LF)
+                .expect("key encodes")
+                .as_str(),
+        )
+        .expect("key writes");
+        let public_key = key
+            .public_key()
+            .to_openssh()
+            .expect("public key encodes")
+            .into_bytes();
+        let server = TestServer::start(ServerConfig {
+            accepted_pubkey: Some(public_key),
+            ..config
+        })
+        .await;
+        let known_hosts_path = directory.path().join("known_hosts");
+        std::fs::write(
+            &known_hosts_path,
+            known_hosts_line("127.0.0.1", server.port, &server.host_key),
+        )
+        .expect("known_hosts writes");
+
+        let mut options = options_for_test();
+        options.target = format!("alice@127.0.0.1:{}", server.port);
+        options.key_path = Some(key_path.to_str().expect("temp path is UTF-8").to_owned());
+        options.known_hosts_path = Some(known_hosts_path);
+        let session = SshSession::connect(options)
+            .await
+            .expect("session connects");
+        (server, session)
+    }
+
+    #[tokio::test]
+    async fn shell_helpers_forward_input_output_resize_and_finish_on_server_close() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (server, session) = connect_for_shell(
+            &directory,
+            ServerConfig {
+                exec_stdout: Some(b"bye\n".to_vec()),
+                exec_stderr: Some(b"shell-warning\n".to_vec()),
+                echo_shell_input: true,
+                shell_exit_input: Some(String::from("exit\r")),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let mut channel = session
+            .open_shell_channel("xterm-test", 120, 40)
+            .await
+            .expect("shell channel opens");
+        let pty = server
+            .handle
+            .wait_for_pty("xterm-test", 120, 40)
+            .await
+            .expect("pty recorded");
+        assert_eq!(pty.term, "xterm-test");
+        assert_eq!((pty.col_width, pty.row_height), (120, 40));
+        assert!(
+            server
+                .handle
+                .wait_for_shell(true)
+                .await
+                .expect("shell recorded")
+                .accepted
+        );
+
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        sender
+            .send(LocalEvent::Input(b"hello\r".to_vec()))
+            .expect("send input");
+        sender
+            .send(LocalEvent::Resize(100, 30))
+            .expect("send resize");
+        sender
+            .send(LocalEvent::Input(b"exit\r".to_vec()))
+            .expect("send exit input");
+        let mut stdout = RecordingWriter::new();
+        let mut stderr = RecordingWriter::new();
+        let result = run_shell_loop(&mut channel, &mut receiver, &mut stdout, &mut stderr).await;
+        drop(sender);
+        result.expect("server close ends loop successfully");
+
+        assert_eq!(stdout.bytes, b"hello\rexit\rbye\n");
+        assert!(stdout.flushes > 0);
+        assert_eq!(stderr.bytes, b"shell-warning\n");
+        assert!(stderr.flushes > 0);
+        assert!(
+            server
+                .handle
+                .wait_for_input(b"hello\r")
+                .await
+                .expect("input recorded")
+                .extended
+                .is_none()
+        );
+        assert!(
+            server
+                .handle
+                .wait_for_input(b"exit\r")
+                .await
+                .expect("exit input recorded")
+                .extended
+                .is_none()
+        );
+        let resize = server
+            .handle
+            .wait_for_window_change(100, 30)
+            .await
+            .expect("resize recorded");
+        assert_eq!((resize.cols, resize.rows), (100, 30));
+
+        session.close().await.expect("session closes");
+    }
+
+    #[tokio::test]
+    async fn shell_helpers_surface_rejected_shell_request() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (server, session) = connect_for_shell(
+            &directory,
+            ServerConfig {
+                reject_shell: true,
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let mut channel = session
+            .open_shell_channel("xterm-test", 80, 24)
+            .await
+            .expect("channel opens before shell reply");
+        assert!(
+            !server
+                .handle
+                .wait_for_shell(false)
+                .await
+                .expect("rejected shell recorded")
+                .accepted
+        );
+
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let mut stdout = RecordingWriter::new();
+        let mut stderr = RecordingWriter::new();
+        let result = run_shell_loop(&mut channel, &mut receiver, &mut stdout, &mut stderr).await;
+        drop(sender);
+        let error = result.expect_err("rejected shell must fail");
+        assert!(
+            error.to_string().contains("server rejected shell request"),
+            "unexpected error: {error}"
+        );
+
+        session.close().await.expect("session closes");
     }
 }

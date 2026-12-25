@@ -2,8 +2,8 @@ use crate::client::SSHClient;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::{
-    AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler, PassphrasePrompt,
-    PasswordPrompt, Prompts,
+    AuthMethod, AuthPrompt, KeyboardInteractiveChallenge, KeyboardInteractiveHandler,
+    PassphrasePrompt, PasswordPrompt, Prompts,
 };
 use russh::MethodKind;
 use russh::client::{AuthResult, KeyboardInteractiveAuthResponse};
@@ -117,7 +117,13 @@ pub(crate) async fn authenticate(
         };
 
         if !partial_success && !allow_fallback {
-            return Err(auth_failed(&tried, &remaining_methods));
+            return Err(auth_failed(
+                config.user(),
+                config.host(),
+                config.port(),
+                &tried,
+                &remaining_methods,
+            ));
         }
 
         let Some(next) = available
@@ -125,7 +131,13 @@ pub(crate) async fn authenticate(
             .copied()
             .find(|candidate| remaining_methods.contains(candidate) && !tried.contains(candidate))
         else {
-            return Err(auth_failed(&tried, &remaining_methods));
+            return Err(auth_failed(
+                config.user(),
+                config.host(),
+                config.port(),
+                &tried,
+                &remaining_methods,
+            ));
         };
 
         method = next;
@@ -354,53 +366,82 @@ async fn load_private_key(
     passphrase_prompt: Option<&PassphrasePrompt>,
 ) -> Result<Arc<PrivateKey>> {
     let load_path = path.to_path_buf();
-    let first = spawn_blocking(move || load_secret_key(&load_path, None))
+    let closure_path = load_path.clone();
+    let first = spawn_blocking(move || load_secret_key(&closure_path, None))
         .await
-        .map_err(|err| Error::remote("load private key", err))?;
+        .map_err(|err| Error::KeyLoadFailed {
+            path: load_path.clone(),
+            source: err.into(),
+        })?;
     match first {
         Ok(key) => Ok(Arc::new(key)),
         Err(russh::keys::Error::KeyIsEncrypted) => {
             let Some(prompt) = passphrase_prompt else {
-                return Err(Error::remote(
-                    "load private key",
-                    russh::keys::Error::KeyIsEncrypted,
-                ));
+                return Err(Error::KeyLoadFailed {
+                    path: load_path.clone(),
+                    source: Box::new(russh::keys::Error::KeyIsEncrypted),
+                });
             };
             let prompt = Arc::clone(prompt);
             let prompt_path = path.to_path_buf();
             let passphrase =
                 run_prompt("prompt for key passphrase", move || prompt(&prompt_path)).await?;
             let load_path = path.to_path_buf();
-            let key = spawn_blocking(move || load_secret_key(&load_path, Some(&passphrase)))
+            let closure_path = load_path.clone();
+            let key = spawn_blocking(move || load_secret_key(&closure_path, Some(&passphrase)))
                 .await
-                .map_err(|err| Error::remote("load private key", err))?
-                .map_err(|err| Error::remote("load private key", err))?;
+                .map_err(|err| Error::KeyLoadFailed {
+                    path: load_path.clone(),
+                    source: err.into(),
+                })?
+                .map_err(|err| Error::KeyLoadFailed {
+                    path: load_path.clone(),
+                    source: err.into(),
+                })?;
             Ok(Arc::new(key))
         }
-        Err(err) => Err(Error::remote("load private key", err)),
+        Err(err) => Err(Error::KeyLoadFailed {
+            path: load_path,
+            source: err.into(),
+        }),
     }
 }
 
 async fn load_user_certificate(path: &Path, key: &PrivateKey) -> Result<Certificate> {
     let cert_path = path.to_path_buf();
-    let cert = spawn_blocking(move || load_openssh_certificate(&cert_path))
+    let closure_cert_path = cert_path.clone();
+    let cert = spawn_blocking(move || load_openssh_certificate(&closure_cert_path))
         .await
-        .map_err(|err| Error::remote("load openssh certificate", err))?
-        .map_err(|err| Error::remote("load openssh certificate", err))?;
-    validate_user_certificate(&cert, key)?;
+        .map_err(|err| Error::KeyLoadFailed {
+            path: cert_path.clone(),
+            source: err.into(),
+        })?
+        .map_err(|err| Error::KeyLoadFailed {
+            path: cert_path.clone(),
+            source: err.into(),
+        })?;
+    validate_user_certificate(&cert, key, &cert_path)?;
     Ok(cert)
 }
 
-fn validate_user_certificate(cert: &Certificate, key: &PrivateKey) -> Result<()> {
+fn validate_user_certificate(cert: &Certificate, key: &PrivateKey, cert_path: &Path) -> Result<()> {
     if cert.cert_type() != CertType::User {
-        return Err(auth_config_error(
-            "openssh_cert_path is not a user certificate",
-        ));
+        return Err(Error::KeyLoadFailed {
+            path: cert_path.to_path_buf(),
+            source: Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "openssh_cert_path is not a user certificate",
+            )),
+        });
     }
     if cert.public_key() != key.public_key().key_data() {
-        return Err(auth_config_error(
-            "openssh certificate does not match private key",
-        ));
+        return Err(Error::KeyLoadFailed {
+            path: cert_path.to_path_buf(),
+            source: Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "openssh certificate does not match private key",
+            )),
+        });
     }
     Ok(())
 }
@@ -498,20 +539,36 @@ async fn authenticate_keyboard_interactive(
 }
 
 fn auth_config_error(message: &str) -> Error {
-    Error::remote(
-        "authenticate",
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, message),
-    )
+    Error::AuthenticationUnavailable {
+        reason: message.to_string(),
+    }
 }
 
-fn auth_failed(tried: &[MethodKind], remaining: &russh::MethodSet) -> Error {
-    Error::remote(
-        "authenticate",
-        std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!("authentication failed; tried {tried:?}, server allows {remaining:?}"),
-        ),
-    )
+fn auth_failed(
+    user: &str,
+    host: &str,
+    port: u16,
+    tried: &[MethodKind],
+    remaining: &russh::MethodSet,
+) -> Error {
+    // Only methods Rovik supports are reported; none, hostbased, and GSSAPI
+    // are omitted.
+    Error::AuthenticationFailed {
+        user: user.to_string(),
+        host: host.to_string(),
+        port,
+        tried: tried.iter().copied().filter_map(auth_method).collect(),
+        remaining: remaining.iter().copied().filter_map(auth_method).collect(),
+    }
+}
+
+fn auth_method(method: MethodKind) -> Option<AuthMethod> {
+    match method {
+        MethodKind::PublicKey => Some(AuthMethod::PublicKey),
+        MethodKind::Password => Some(AuthMethod::Password),
+        MethodKind::KeyboardInteractive => Some(AuthMethod::KeyboardInteractive),
+        MethodKind::None | MethodKind::HostBased | MethodKind::GssapiWithMic => None,
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +579,7 @@ mod tests {
     use russh::keys::Algorithm;
     use russh::keys::key::safe_rng;
     use russh::keys::ssh_key::LineEnding;
+    use russh::keys::ssh_key::certificate::Builder;
     use std::io;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -690,7 +748,135 @@ mod tests {
             .await
             .expect_err("missing prompt must fail");
 
-        assert!(error.to_string().contains("encrypted"));
+        assert!(std::error::Error::source(&error).is_some());
+        match error {
+            Error::KeyLoadFailed {
+                path: error_path,
+                source,
+            } => {
+                assert_eq!(error_path, path);
+                assert!(source.to_string().contains("encrypted"));
+            }
+            other => panic!("expected Error::KeyLoadFailed, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_private_key_reports_key_load_failed_with_path_and_source() {
+        let directory = tempdir().expect("temp dir");
+        let path = directory.path().join("missing_id_ed25519");
+
+        let error = load_private_key(&path, None)
+            .await
+            .expect_err("missing key must fail");
+
+        let display = error.to_string();
+        assert!(std::error::Error::source(&error).is_some());
+        match error {
+            Error::KeyLoadFailed {
+                path: error_path,
+                source,
+            } => {
+                assert_eq!(error_path, path);
+                assert!(!source.to_string().is_empty());
+                assert_eq!(
+                    display,
+                    format!("key load failed for {}: {source}", path.display())
+                );
+            }
+            other => panic!("expected Error::KeyLoadFailed, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn certificate_read_failures_preserve_certificate_path_and_source() {
+        let directory = tempdir().expect("temp dir");
+        let key = generate_key();
+        let missing = directory.path().join("missing-cert.pub");
+        let corrupt = directory.path().join("corrupt-cert.pub");
+        std::fs::write(&corrupt, "not an openssh certificate").expect("corrupt cert writes");
+
+        for path in [missing, corrupt] {
+            let error = load_user_certificate(&path, &key)
+                .await
+                .expect_err("unreadable certificate must fail");
+            assert!(std::error::Error::source(&error).is_some());
+            match error {
+                Error::KeyLoadFailed {
+                    path: error_path,
+                    source,
+                } => {
+                    assert_eq!(error_path, path);
+                    assert!(!source.to_string().is_empty());
+                }
+                other => panic!("expected Error::KeyLoadFailed, got {other:?}"),
+            }
+        }
+    }
+
+    fn certificate(
+        ca: &PrivateKey,
+        subject: &russh::keys::PublicKey,
+        cert_type: CertType,
+    ) -> Certificate {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_secs();
+        let mut builder = Builder::new([7_u8; 16], subject.clone(), now - 60, now + 3600)
+            .expect("certificate fields are valid");
+        builder
+            .cert_type(cert_type)
+            .expect("certificate type set once");
+        builder
+            .valid_principal("alice")
+            .expect("principal is valid");
+        builder.sign(ca).expect("fixture CA signs")
+    }
+
+    #[test]
+    fn certificate_validation_preserves_path_and_invalid_data_source() {
+        let directory = tempdir().expect("temp dir");
+        let key = generate_key();
+        let other = generate_key();
+        let ca = generate_key();
+        let cert_path = directory.path().join("id_ed25519-cert.pub");
+
+        let host_cert = certificate(&ca, key.public_key(), CertType::Host);
+        let error = validate_user_certificate(&host_cert, &key, &cert_path)
+            .expect_err("host certificate must be rejected");
+        match error {
+            Error::KeyLoadFailed { path, source } => {
+                assert_eq!(path, cert_path);
+                let io_error = source
+                    .downcast_ref::<io::Error>()
+                    .expect("validation error is an io error");
+                assert_eq!(io_error.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(
+                    io_error.to_string(),
+                    "openssh_cert_path is not a user certificate"
+                );
+            }
+            other => panic!("expected Error::KeyLoadFailed, got {other:?}"),
+        }
+
+        let mismatched = certificate(&ca, other.public_key(), CertType::User);
+        let error = validate_user_certificate(&mismatched, &key, &cert_path)
+            .expect_err("certificate for another key must be rejected");
+        match error {
+            Error::KeyLoadFailed { path, source } => {
+                assert_eq!(path, cert_path);
+                let io_error = source
+                    .downcast_ref::<io::Error>()
+                    .expect("validation error is an io error");
+                assert_eq!(io_error.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(
+                    io_error.to_string(),
+                    "openssh certificate does not match private key"
+                );
+            }
+            other => panic!("expected Error::KeyLoadFailed, got {other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -710,7 +896,17 @@ mod tests {
             .await
             .expect_err("wrong passphrase must fail");
 
-        assert!(error.to_string().starts_with("load private key:"));
+        assert!(error.to_string().starts_with("key load failed for"));
+        match error {
+            Error::KeyLoadFailed {
+                path: error_path,
+                source,
+            } => {
+                assert_eq!(error_path, path);
+                assert!(!source.to_string().is_empty());
+            }
+            other => panic!("expected Error::KeyLoadFailed, got {other:?}"),
+        }
         assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 
@@ -798,5 +994,81 @@ mod tests {
         assert!(select_initial_method(&none, None).is_err());
         let password_only = available_methods(false, true, false);
         assert!(select_initial_method(&password_only, Some(MethodKind::PublicKey)).is_err());
+    }
+
+    #[test]
+    fn local_auth_setup_failures_are_authentication_unavailable() {
+        let mut config = config_with_identities(Vec::new());
+        config.set_openssh_cert_path(Some(String::from("cert.pub")));
+        match key_paths(&config).expect_err("certificate without key must fail") {
+            Error::AuthenticationUnavailable { reason } => {
+                assert!(reason.contains("openssh_cert_path requires key_path"));
+            }
+            other => panic!("expected Error::AuthenticationUnavailable, got {other:?}"),
+        }
+
+        match select_initial_method(&[], None).expect_err("no method must fail") {
+            Error::AuthenticationUnavailable { reason } => {
+                assert!(reason.contains("no available credential or handler"));
+            }
+            other => panic!("expected Error::AuthenticationUnavailable, got {other:?}"),
+        }
+
+        match select_initial_method(&[MethodKind::Password], Some(MethodKind::PublicKey))
+            .expect_err("explicit unavailable method must fail")
+        {
+            Error::AuthenticationUnavailable { reason } => {
+                assert!(reason.contains("configured authentication method has no usable"));
+            }
+            other => panic!("expected Error::AuthenticationUnavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn auth_failed_keeps_supported_methods_in_server_order() {
+        let server_methods = [
+            MethodKind::None,
+            MethodKind::KeyboardInteractive,
+            MethodKind::HostBased,
+            MethodKind::GssapiWithMic,
+            MethodKind::PublicKey,
+            MethodKind::Password,
+        ];
+        let remaining = russh::MethodSet::from(server_methods.as_slice());
+
+        let error = auth_failed(
+            "deploy",
+            "10.0.0.5",
+            2222,
+            &[MethodKind::PublicKey, MethodKind::KeyboardInteractive],
+            &remaining,
+        );
+
+        match error {
+            Error::AuthenticationFailed {
+                user,
+                host,
+                port,
+                tried,
+                remaining,
+            } => {
+                assert_eq!(user, "deploy");
+                assert_eq!(host, "10.0.0.5");
+                assert_eq!(port, 2222);
+                assert_eq!(
+                    tried,
+                    vec![AuthMethod::PublicKey, AuthMethod::KeyboardInteractive]
+                );
+                assert_eq!(
+                    remaining,
+                    vec![
+                        AuthMethod::KeyboardInteractive,
+                        AuthMethod::PublicKey,
+                        AuthMethod::Password,
+                    ]
+                );
+            }
+            other => panic!("expected Error::AuthenticationFailed, got {other:?}"),
+        }
     }
 }

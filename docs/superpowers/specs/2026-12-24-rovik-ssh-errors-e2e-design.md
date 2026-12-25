@@ -1,7 +1,7 @@
 # Typed SSH errors and embedded-server tests
 
 Date: 2026-12-24
-Status: draft
+Status: approved
 
 ## Intent
 
