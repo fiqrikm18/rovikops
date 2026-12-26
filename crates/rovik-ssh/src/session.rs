@@ -28,6 +28,94 @@ pub struct CommandOutput {
     pub exit_status: Option<u32>,
 }
 
+/// One event from a PTY-backed shell channel.
+#[derive(Debug)]
+pub enum ShellEvent {
+    /// Standard output bytes from the remote shell.
+    Output(Vec<u8>),
+    /// Extended-data bytes, normally standard error, from the remote shell.
+    ErrorOutput(Vec<u8>),
+    /// The shell channel ended normally or after a local close request.
+    Closed,
+    /// A shell channel operation failed.
+    Failed(Error),
+}
+
+/// A PTY-backed shell channel that does not assume a local terminal.
+///
+/// Write input and resize requests are queued without blocking the caller.
+/// Channel I/O failures arrive as [`ShellEvent::Failed`]. The remote shell's
+/// output and terminal events arrive in order through [`next_event`](Self::next_event)
+/// or [`try_next_event`](Self::try_next_event). Dropping the handle stops its
+/// driver task and closes the channel.
+pub struct ShellChannel {
+    commands: mpsc::UnboundedSender<ShellCommand>,
+    events: mpsc::UnboundedReceiver<ShellEvent>,
+}
+
+enum ShellCommand {
+    Data(Vec<u8>),
+    Resize(u16, u16),
+    Close,
+}
+
+impl ShellChannel {
+    /// Queue bytes for the remote shell.
+    ///
+    /// Returns once the bytes are queued. An empty slice is ignored. Fails
+    /// with a `BrokenPipe` remote error after the driver has stopped.
+    pub fn write(&self, data: &[u8]) -> Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        self.commands
+            .send(ShellCommand::Data(data.to_vec()))
+            .map_err(|_| shell_channel_closed("send shell input"))
+    }
+
+    /// Queue a PTY window change to the given dimensions.
+    ///
+    /// Returns once the resize is queued. Fails with a `BrokenPipe` remote
+    /// error after the driver has stopped.
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
+        self.commands
+            .send(ShellCommand::Resize(cols, rows))
+            .map_err(|_| shell_channel_closed("resize shell pty"))
+    }
+
+    /// Ask the driver to close the shell channel.
+    ///
+    /// The driver sends EOF and close, then emits [`ShellEvent::Closed`].
+    /// Fails with a `BrokenPipe` remote error after the driver has stopped.
+    pub fn close(&self) -> Result<()> {
+        self.commands
+            .send(ShellCommand::Close)
+            .map_err(|_| shell_channel_closed("close shell channel"))
+    }
+
+    /// Return the next queued event without waiting.
+    ///
+    /// Returns `None` when no event is queued or after the driver has stopped.
+    pub fn try_next_event(&mut self) -> Option<ShellEvent> {
+        self.events.try_recv().ok()
+    }
+
+    /// Wait for the next event from the shell channel.
+    ///
+    /// Returns `None` after the driver has stopped and queued events are
+    /// drained.
+    pub async fn next_event(&mut self) -> Option<ShellEvent> {
+        self.events.recv().await
+    }
+}
+
+fn shell_channel_closed(context: &str) -> Error {
+    Error::remote(
+        context,
+        io::Error::new(io::ErrorKind::BrokenPipe, "shell channel is closed"),
+    )
+}
+
 /// An authenticated SSH connection, possibly tunneled through jump hosts.
 ///
 /// Creating a session owns config resolution, host-key verification, and
@@ -120,7 +208,7 @@ impl SshSession {
         let (cols, rows) = terminal_size();
         let term = std::env::var("TERM").unwrap_or_else(|_| String::from("xterm-256color"));
 
-        let mut channel = self.open_shell_channel(&term, cols, rows).await?;
+        let mut channel = self.request_shell_channel(&term, cols, rows).await?;
 
         let (mut local_events, _terminal_input) = spawn_input_thread()?;
         let mut stdout = tokio::io::stdout();
@@ -129,11 +217,33 @@ impl SshSession {
         run_shell_loop(&mut channel, &mut local_events, &mut stdout, &mut stderr).await
     }
 
+    /// Open a PTY-backed shell channel whose input, output, resize, and close
+    /// events are driven by the caller.
+    ///
+    /// Requests the given terminal type and initial grid size, then spawns a
+    /// driver task on the current Tokio runtime. The caller owns terminal setup
+    /// and rendering. Channel protocol failures are delivered as
+    /// [`ShellEvent::Failed`]; failures while requesting the PTY or shell are
+    /// returned immediately.
+    pub async fn open_shell_channel(
+        &self,
+        term: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<ShellChannel> {
+        let channel = self.request_shell_channel(term, cols, rows).await?;
+        let (commands, command_receiver) = mpsc::unbounded_channel();
+        let (event_sender, events) = mpsc::unbounded_channel();
+        tokio::spawn(run_shell_channel(channel, command_receiver, event_sender));
+
+        Ok(ShellChannel { commands, events })
+    }
+
     /// Open a session channel, request a PTY, and request a shell.
     ///
-    /// Returns the opened channel ready for the shell loop. The caller owns
+    /// Returns the raw channel ready for a local shell loop. The caller owns
     /// terminal setup and teardown.
-    async fn open_shell_channel(
+    async fn request_shell_channel(
         &self,
         term: &str,
         cols: u16,
@@ -170,6 +280,77 @@ impl SshSession {
         result?;
 
         Ok(())
+    }
+}
+
+async fn run_shell_channel(
+    mut channel: russh::Channel<russh::client::Msg>,
+    mut commands: mpsc::UnboundedReceiver<ShellCommand>,
+    events: mpsc::UnboundedSender<ShellEvent>,
+) {
+    let terminal_event = loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(ShellCommand::Data(bytes)) => {
+                    if let Err(err) = channel.data(&bytes[..]).await {
+                        break Some(ShellEvent::Failed(Error::remote(
+                            "send shell input",
+                            err,
+                        )));
+                    }
+                }
+                Some(ShellCommand::Resize(cols, rows)) => {
+                    if let Err(err) = channel
+                        .window_change(u32::from(cols), u32::from(rows), 0, 0)
+                        .await
+                    {
+                        break Some(ShellEvent::Failed(Error::remote(
+                            "resize shell pty",
+                            err,
+                        )));
+                    }
+                }
+                Some(ShellCommand::Close) => {
+                    let _ = channel.eof().await;
+                    let _ = channel.close().await;
+                    break Some(ShellEvent::Closed);
+                }
+                None => {
+                    let _ = channel.close().await;
+                    break None;
+                }
+            },
+            msg = channel.wait() => match msg {
+                Some(ChannelMsg::Data { data }) => {
+                    if events.send(ShellEvent::Output(data.to_vec())).is_err() {
+                        break None;
+                    }
+                }
+                Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    if events
+                        .send(ShellEvent::ErrorOutput(data.to_vec()))
+                        .is_err()
+                    {
+                        break None;
+                    }
+                }
+                Some(ChannelMsg::Failure) => {
+                    break Some(ShellEvent::Failed(Error::remote(
+                        "request shell",
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "server rejected shell request",
+                        ),
+                    )));
+                }
+                Some(ChannelMsg::Close) | None => break Some(ShellEvent::Closed),
+                Some(_) => {}
+            },
+        }
+    };
+
+    if let Some(event) = terminal_event {
+        let _ = events.send(event);
     }
 }
 
@@ -1339,7 +1520,7 @@ mod tests {
         .await;
 
         let mut channel = session
-            .open_shell_channel("xterm-test", 120, 40)
+            .request_shell_channel("xterm-test", 120, 40)
             .await
             .expect("shell channel opens");
         let pty = server
@@ -1419,7 +1600,7 @@ mod tests {
         .await;
 
         let mut channel = session
-            .open_shell_channel("xterm-test", 80, 24)
+            .request_shell_channel("xterm-test", 80, 24)
             .await
             .expect("channel opens before shell reply");
         assert!(
@@ -1440,6 +1621,165 @@ mod tests {
         assert!(
             error.to_string().contains("server rejected shell request"),
             "unexpected error: {error}"
+        );
+
+        session.close().await.expect("session closes");
+    }
+
+    #[tokio::test]
+    async fn shell_channel_streams_output_input_resize_and_close() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (server, session) = connect_for_shell(
+            &directory,
+            ServerConfig {
+                exec_stdout: Some(b"bye\n".to_vec()),
+                exec_stderr: Some(b"shell-warning\n".to_vec()),
+                echo_shell_input: true,
+                shell_exit_input: Some(String::from("exit\r")),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let mut channel = session
+            .open_shell_channel("xterm-gui", 100, 30)
+            .await
+            .expect("shell channel opens");
+        assert!(
+            server
+                .handle
+                .wait_for_pty("xterm-gui", 100, 30)
+                .await
+                .is_some()
+        );
+        assert!(
+            server
+                .handle
+                .wait_for_shell(true)
+                .await
+                .expect("shell recorded")
+                .accepted
+        );
+
+        channel.write(b"hello\r").expect("input queues");
+        channel.resize(90, 25).expect("resize queues");
+        channel.write(b"exit\r").expect("exit input queues");
+
+        let mut output = Vec::new();
+        let mut error_output = Vec::new();
+        let closed = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match channel.next_event().await {
+                    Some(ShellEvent::Output(data)) => output.extend_from_slice(&data),
+                    Some(ShellEvent::ErrorOutput(data)) => error_output.extend_from_slice(&data),
+                    Some(ShellEvent::Closed) => break true,
+                    Some(ShellEvent::Failed(error)) => panic!("shell failed: {error}"),
+                    None => break false,
+                }
+            }
+        })
+        .await
+        .expect("shell events finish before timeout");
+
+        assert!(closed, "shell must emit a closed event");
+        assert_eq!(output, b"hello\rexit\rbye\n");
+        assert_eq!(error_output, b"shell-warning\n");
+        assert!(server.handle.wait_for_input(b"hello\r").await.is_some());
+        assert!(server.handle.wait_for_input(b"exit\r").await.is_some());
+        assert!(server.handle.wait_for_window_change(90, 25).await.is_some());
+        assert!(channel.next_event().await.is_none());
+
+        session.close().await.expect("session closes");
+    }
+
+    #[tokio::test]
+    async fn shell_channel_reports_rejected_shell_request() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (server, session) = connect_for_shell(
+            &directory,
+            ServerConfig {
+                reject_shell: true,
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let mut channel = session
+            .open_shell_channel("xterm-gui", 80, 24)
+            .await
+            .expect("channel opens before shell reply");
+        assert!(
+            !server
+                .handle
+                .wait_for_shell(false)
+                .await
+                .expect("rejected shell recorded")
+                .accepted
+        );
+
+        let event = tokio::time::timeout(Duration::from_secs(10), channel.next_event())
+            .await
+            .expect("failure event before timeout")
+            .expect("failure event present");
+        match event {
+            ShellEvent::Failed(error) => assert!(
+                error.to_string().contains("server rejected shell request"),
+                "unexpected error: {error}"
+            ),
+            other => panic!("unexpected shell event: {other:?}"),
+        }
+        assert!(channel.next_event().await.is_none());
+
+        session.close().await.expect("session closes");
+    }
+
+    #[tokio::test]
+    async fn shell_channel_close_stops_driver_and_rejects_later_commands() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (server, session) = connect_for_shell(&directory, ServerConfig::default()).await;
+
+        let mut channel = session
+            .open_shell_channel("xterm-gui", 80, 24)
+            .await
+            .expect("shell channel opens");
+        assert!(
+            server
+                .handle
+                .wait_for_shell(true)
+                .await
+                .expect("shell recorded")
+                .accepted
+        );
+
+        channel.close().expect("close queues");
+        let closed = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match channel.next_event().await {
+                    Some(ShellEvent::Closed) => break true,
+                    Some(ShellEvent::Output(_)) | Some(ShellEvent::ErrorOutput(_)) => {}
+                    Some(ShellEvent::Failed(error)) => panic!("close failed: {error}"),
+                    None => break false,
+                }
+            }
+        })
+        .await
+        .expect("close event before timeout");
+        assert!(closed, "local close must emit closed");
+        assert!(channel.next_event().await.is_none());
+
+        let write_error = channel
+            .write(b"late")
+            .expect_err("write after driver stop must fail");
+        assert!(
+            write_error.to_string().contains("shell channel is closed"),
+            "unexpected error: {write_error}"
+        );
+        let resize_error = channel
+            .resize(10, 10)
+            .expect_err("resize after driver stop must fail");
+        assert!(
+            resize_error.to_string().contains("shell channel is closed"),
+            "unexpected error: {resize_error}"
         );
 
         session.close().await.expect("session closes");

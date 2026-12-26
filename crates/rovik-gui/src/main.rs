@@ -1,5 +1,51 @@
-//! Rovik GUI placeholder.
+//! Rovik GUI entry point.
 
-fn main() {
-    println!("Hello, world!");
+#![forbid(unsafe_code)]
+
+mod app;
+mod hosts;
+mod prompt_dialog;
+mod settings_panel;
+mod terminal;
+mod theme;
+
+use app::RovikApp;
+use eframe::egui;
+
+fn usage() -> &'static str {
+    "Usage: rovik-gui [TARGET]\n\n\
+     TARGET is an SSH config alias or [user@]host[:port].\n\
+     Without TARGET, Rovik opens an empty workspace."
+}
+
+fn main() -> eframe::Result {
+    let mut args = std::env::args().skip(1);
+    let target = match args.next() {
+        Some(arg) if arg == "-h" || arg == "--help" => {
+            println!("{}", usage());
+            return Ok(());
+        }
+        Some(arg) if arg.starts_with('-') && arg != "-" => {
+            eprintln!("unknown option: {arg}\n\n{}", usage());
+            std::process::exit(2);
+        }
+        Some(arg) => Some(arg),
+        None => None,
+    };
+    if args.next().is_some() {
+        eprintln!("expected at most one target argument\n\n{}", usage());
+        std::process::exit(2);
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1200.0, 800.0])
+            .with_min_inner_size([720.0, 480.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Rovik",
+        options,
+        Box::new(move |cc| Ok(Box::new(RovikApp::new(cc, target)))),
+    )
 }

@@ -5,8 +5,8 @@ servers, files, Kubernetes clusters, containers, and databases, along with
 the workflows that tie them together.
 
 Status: SSH authentication and an interactive remote shell work through
-`rovik-cli`. SFTP, Docker, Kubernetes, and other integrations will land as
-separate crates. The GUI is still a placeholder.
+`rovik-cli` and the `rovik-gui` terminal workspace. SFTP, Docker,
+Kubernetes, and other integrations will land as separate crates.
 
 ## Requirements
 
@@ -25,12 +25,19 @@ separate crates. The GUI is still a placeholder.
 ## Quickstart
 
 ```sh
-cargo run -p rovik-cli    # or: make run
-cargo run -p rovik-gui    # placeholder GUI binary
-cargo test --workspace    # or: make test
-make lint                 # clippy with warnings denied
-make help                 # every target
+cargo run -p rovik-cli              # or: make run
+cargo run -p rovik-gui              # GUI terminal workspace
+cargo run -p rovik-gui -- myhost    # GUI opens myhost from SSH config
+cargo test --workspace              # or: make test
+make lint                           # clippy with warnings denied
+make help                           # every target
 ```
+
+The GUI lists literal hosts from your SSH config, opens multiple terminal
+tabs, prompts for passwords, passphrases, unknown host keys, and
+keyboard-interactive challenges, and lets you customize themes, terminal
+colors, font size, line height, scrollback, and cursor style from a
+settings panel. Settings persist between runs.
 
 ## Editor support
 
@@ -82,7 +89,7 @@ crates/
   rovik-core    shared errors, provider contract, and capabilities
   rovik-ssh     SSH integration: config, host keys, auth, and shell
   rovik-cli     command line front end (binary: rovik)
-  rovik-gui     GUI front end placeholder (binary: rovik-gui)
+  rovik-gui     GUI terminal workspace (binary: rovik-gui)
 docs/
   ARCHITECTURE.md vision, layering rules, decisions
 ```

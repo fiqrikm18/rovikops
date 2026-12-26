@@ -6,3 +6,10 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+eframe.workspace = true
+rovik-ssh = { path = "../rovik-ssh" }
+serde.workspace = true
+tokio.workspace = true
+vt100.workspace = true

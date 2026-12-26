@@ -55,6 +55,26 @@ impl SshConfig {
         parse_config(&contents, path, home.as_deref())
     }
 
+    /// Return literal host aliases from `Host` lines in file order.
+    ///
+    /// Wildcard patterns, negated patterns, and duplicates are skipped. Each
+    /// returned alias can be passed as a target with this config snapshot to
+    /// apply its `HostName`, `User`, `Port`, identities, and `ProxyJump`.
+    pub fn host_aliases(&self) -> Vec<String> {
+        let mut aliases = Vec::new();
+        for block in &self.hosts {
+            for pattern in &block.patterns {
+                if pattern.starts_with('!') || pattern.contains(['*', '?']) {
+                    continue;
+                }
+                if !aliases.contains(pattern) {
+                    aliases.push(pattern.clone());
+                }
+            }
+        }
+        aliases
+    }
+
     pub(crate) fn resolve_target(&self, target: &Target) -> ResolvedDestination {
         let effective = self.effective_directives(&target.host);
         build_resolved(target, effective, true)
@@ -507,6 +527,18 @@ mod tests {
         let bad = config.resolve_target(&target("bad.example.com"));
         assert_eq!(bad.user, "fallback");
         assert_eq!(bad.port, 2022);
+    }
+
+    #[test]
+    fn host_aliases_keep_literal_names_in_order_without_wildcards_or_duplicates() {
+        let config = parse(
+            "Host web db\n\
+             Host *.example.com !bad.example.com worker?\n\
+             Host web api\n",
+        )
+        .expect("config parses");
+
+        assert_eq!(config.host_aliases(), vec!["web", "db", "api"]);
     }
 
     #[test]

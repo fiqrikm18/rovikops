@@ -19,7 +19,7 @@ mod target;
 mod test_server;
 
 pub use error::{Error, Result, TimeoutPhase};
-pub use session::{CommandOutput, SshSession};
+pub use session::{CommandOutput, ShellChannel, ShellEvent, SshSession};
 pub use ssh_config::SshConfig;
 
 use rovik_core::{Capability, Provider};

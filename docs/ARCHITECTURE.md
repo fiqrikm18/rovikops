@@ -21,8 +21,6 @@ Out of scope for now:
 
 - A hosted service, sync backend, or team accounts. Rovik is a
   local-first client: inventory and secrets stay on the user's machine.
-- A working GUI. The command line is the first front end; `rovik-gui`
-  is a placeholder until the core is proven.
 - Platform-specific behavior. Every platform Rovik targets is a
   first-class citizen.
 
@@ -33,7 +31,7 @@ Out of scope for now:
 | `rovik-core` | lib | Shared errors, provider contract, and capabilities. No I/O. |
 | `rovik-ssh` | lib | SSH integration: config, host keys, auth, shell, commands, and terminal I/O. |
 | `rovik-cli` | bin (`rovik`) | Argument parsing and output. Calls `rovik-ssh`. |
-| `rovik-gui` | bin (`rovik-gui`) | Placeholder for the GUI front end. |
+| `rovik-gui` | bin (`rovik-gui`) | eframe SSH terminal workspace: hosts sidebar, tabs, terminal, prompts, settings. |
 
 Future integrations get one crate each, such as `rovik-sftp`,
 `rovik-docker`, and `rovik-kubernetes`. Each integration crate depends on
@@ -58,6 +56,10 @@ Modules are listed in the crate docs and land in this order:
   non-interactive command execution.
 - `rovik-cli` subcommands grow as integrations land. It starts with
   the SSH shell and `--command` mode.
+- `rovik-gui` modules: `theme` (palettes, presets, persisted settings),
+  `terminal` (vt100 parser state, key encoding, painted widget),
+  `hosts` (sidebar), `settings_panel`, `prompt_dialog` (modal prompts and
+  the SSH worker bridge), and `app` (orchestration, tabs, eframe `App`).
 
 ## Tooling and quality gates
 
@@ -94,6 +96,10 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-24 | Buffer non-interactive command output and exit status; reconnect only on explicit request; bound connect and auth phases with caller-configured timeouts and keepalives | Buffered output fits one-shot callers and keeps channel lifecycle inside `rovik-ssh`. Explicit reconnect avoids replaying commands with side effects after a disconnect. Timeouts wrap each whole phase, including prompts, and keepalives map to russh client config. |
 | 2026-12-24 | Resolve SSH config and targets inside `rovik-ssh`; tunnel `ProxyJump` hops over `direct-tcpip` channels; pass config from front ends as a snapshot | Every front end shares one target grammar, host matching, identity ordering, and jump chain. Loading `~/.ssh/config` in the library would hide machine-dependent input and leave no per-call disable switch. Authenticated jump hops keep host-key checks and prompts owned by the library without spawning `ssh -W` or adding dependencies. |
 | 2026-12-25 | Add typed SSH authentication, key-load, and timeout errors, a per-call `known_hosts_path`, private shell-loop helpers, and a test-only embedded `russh` server harness | Callers can distinguish server rejection, local auth setup, key loading, and configured timeouts while existing error variants stay intact and root causes remain in the source chain. The harness exercises the shipping client path for connect, auth, shell, commands, reconnect, timeouts, and ProxyJump against temporary files instead of `~/.ssh` or mutated environment variables. |
+| 2026-12-26 | GUI uses `eframe`/`egui` with a `vt100` parser and a custom painted terminal widget | Pure Rust, one `cargo run -p rovik-gui`, no Node/webview toolchain, MSRV 1.85 compatible. The GUI translates its own key events, so `crossterm` stays CLI-only and `rovik-ssh` stays free of UI dependencies. Design: `docs/superpowers/specs/2026-12-25-rovik-gui-ssh-workspace-design.md`. |
+| 2026-12-26 | `rovik-ssh` exposes `ShellChannel`/`ShellEvent` and `SshSession::open_shell_channel`; `SshConfig` exposes `host_aliases` | The GUI needs an event-based shell that streams output, accepts input and resize, and reports close or failure without owning a local terminal or raw mode. The CLI's `open_shell` terminal loop is unchanged. Host aliases let the sidebar list literal `Host` names from the user's SSH config. |
+| 2026-12-26 | GUI dependencies: `eframe` 0.32 (persistence), `vt100` 0.18, `serde` 1 (derive), `tokio` | eframe provides the native window, widgets, clipboard, and local settings storage; vt100 provides VT parsing and screen state; serde persists `GuiSettings`; tokio runs the async SSH tasks. Each is required by a shipped feature, recorded per the dependency rule. |
+| 2026-12-26 | SSH prompt callbacks bridge to the UI through a reply channel; the worker blocks until the modal dialog answers | Keeps connections asynchronous and the window responsive while reusing the existing synchronous `ConnectOptions` prompt handlers. Cancellation returns an I/O error; host-key rejection returns `Ok(false)`. Closing the app cancels pending prompts before shutting down the runtime. |
 
 ## Open questions
 
