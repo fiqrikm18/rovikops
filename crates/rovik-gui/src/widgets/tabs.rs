@@ -55,8 +55,10 @@ pub(crate) fn tab_pill(
         + space::ONE
         + dim::TAB_CLOSE_SIZE
         + dim::TAB_PADDING_H;
+    // Click selects the tab; dragging it carries the tab as a drop payload so
+    // it can be placed into any workspace pane.
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, dim::TAB_HEIGHT), Sense::click());
+        ui.allocate_exact_size(Vec2::new(width, dim::TAB_HEIGHT), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
     let close_rect = Rect::from_center_size(
         Pos2::new(

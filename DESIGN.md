@@ -273,19 +273,24 @@ tabs are transparent with `text-secondary` text, `bg-hover` on hover, and a
 close button revealed on hover. A tab shows only the target name and a
 status-colored dot. Connection state lives in the tooltip, inspector, and
 status bar. A `28px` plus icon button follows the last tab and focuses quick
-connect. There is no separator line between tabs. Closing the active tab uses
-`next_active_after_close`.
+connect. There is no separator line between tabs. A tab can be dragged onto any
+pane to place it there, and clicking a tab swaps it into the focused pane.
 
-**Workspace and pane header:** a `36px` header above the terminal shows a status
-dot, the target in `12px` Medium, and "SSH" in `11px` muted text. Right-side
-icon buttons toggle the split and copy the screen text. The workspace splits
-either vertically (left/right, `Ctrl+D`) or horizontally (top/bottom,
-`Ctrl+Shift+D`); clicking a tab while split fills the empty second pane first,
-then moves the first pane's tab. When split, the `1px` divider highlights in
-`border-focus` while dragged and can be resized along its axis; an empty pane
-shows a centered icon and muted text only. The terminal viewport paints inside a
-`12px` padded rect. Grid size calculation subtracts that padding so the terminal
-columns and rows match the visible area.
+**Workspace and pane header:** the workspace is a tmux-style binary tree of
+panes. Every pane has a `36px` header showing a status dot, the target in `12px`
+Medium, and "SSH" in `11px` muted text, plus right-side icon buttons to split
+the pane, copy the screen text, and (on non-root panes) close the pane. Splitting
+a pane (`Ctrl+D` left/right, `Ctrl+Shift+D` top/bottom, or its header button)
+turns it into two panes with no limit on depth, so the workspace grows beyond
+two panes. A new connection lands in an empty pane or splits the focused pane to
+make room. The focused pane is outlined in `border-focus` when more than one pane
+is visible. Dragging a tab pill onto a pane swaps it into that pane; the target
+pane highlights in `border-focus` while a tab hovers over it. Each `1px` divider
+highlights in `border-focus` while dragged and resizes its two panes along its
+axis. An empty pane shows a centered icon and "Drop a tab here" / "No tab in this
+pane" muted text. The terminal viewport paints inside a `12px` padded rect; grid
+size is recalculated from the pane's size every frame, so terminals follow window
+and divider resizes.
 
 **Inspector island:** sections use `11px` muted uppercase captions. `ACTIVE
 TAB` shows Status (colored dot plus label), Target, and Dimensions
@@ -347,8 +352,8 @@ queue, worker bridge, and SSH handshake behavior are unchanged.
    * `Cmd/Ctrl + B`: toggle the project navigator.
    * `Cmd/Ctrl + I`: toggle the context inspector.
    * `Cmd/Ctrl + W`: close the active tab.
-   * `Cmd/Ctrl + D`: toggle the vertical (left/right) split.
-   * `Cmd/Ctrl + Shift + D`: toggle the horizontal (top/bottom) split.
+   * `Cmd/Ctrl + D`: split the focused pane left/right.
+   * `Cmd/Ctrl + Shift + D`: split the focused pane top/bottom.
    * While the terminal is focused, keystrokes (including `Ctrl+W`) go to the
      remote shell. Enter submits quick connect and prompt inputs.
    * A fuzzy quick-open launcher is not implemented.

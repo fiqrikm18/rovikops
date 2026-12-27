@@ -287,6 +287,7 @@ fn run_terminal_frame(
                 cursor_blink: false,
                 accepts_input: true,
                 request_focus,
+                tab_id: 1,
             };
             response = terminal_view(ui, state, &config);
         });

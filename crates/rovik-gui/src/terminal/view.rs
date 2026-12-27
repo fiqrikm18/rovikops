@@ -32,6 +32,9 @@ pub(crate) struct TerminalViewConfig<'a> {
     pub(crate) cursor_blink: bool,
     pub(crate) accepts_input: bool,
     pub(crate) request_focus: bool,
+    /// Stable per-tab identity so split panes each get their own focus and
+    /// interaction id instead of sharing one.
+    pub(crate) tab_id: u64,
 }
 
 /// Actions produced by one frame of [`terminal_view`].
@@ -211,10 +214,11 @@ pub(crate) fn terminal_view(
     config: &TerminalViewConfig<'_>,
 ) -> TerminalResponse {
     let mut result = TerminalResponse::default();
-    // Register the terminal with this stable id and Sense::click so egui keeps
-    // focus on it across frames; a focus id that is never registered as a
-    // widget is dropped by egui's end-of-pass dead-man switch.
-    let id = egui::Id::new(ids::TERMINAL);
+    // Register the terminal with a stable per-tab id and Sense::click so egui
+    // keeps focus on it across frames; a focus id that is never registered as
+    // a widget is dropped by egui's end-of-pass dead-man switch. The id is
+    // unique per tab so split panes do not fight over focus or keystrokes.
+    let id = egui::Id::new((ids::TERMINAL, config.tab_id));
     let available = ui.available_size();
     let (_, rect) = ui.allocate_space(available);
     let response = ui.interact(rect, id, Sense::click());

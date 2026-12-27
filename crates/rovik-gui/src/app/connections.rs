@@ -9,7 +9,7 @@ use crate::prompt_dialog::{PromptBridge, PromptDialogState};
 use crate::terminal::{DEFAULT_COLS, DEFAULT_ROWS, TerminalState};
 
 use super::RovikApp;
-use super::tabs::{Tab, TabStatus, UiMessage, next_active_after_close};
+use super::tabs::{Tab, TabStatus, UiMessage};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -37,14 +37,10 @@ impl RovikApp {
             session: None,
         });
         let new_index = self.tabs.len() - 1;
-        match &mut self.workspace_split {
-            None => {
-                self.active_tab = Some(new_index);
-            }
-            Some(split) => {
-                split.left_tab = Some(new_index);
-            }
-        }
+        // Place the new tab in an empty pane, or split the focused pane to
+        // make room so every connection is visible.
+        self.panes.place_new_tab(new_index);
+        self.sync_active_tab();
         self.focus_terminal = false;
         self.spawn_connection(ctx, tab_id, target);
     }
@@ -143,26 +139,18 @@ impl RovikApp {
         if index >= len {
             return;
         }
-        let active = self.active_tab;
         let closed = self.tabs.remove(index);
-        self.active_tab = next_active_after_close(active, index, len);
-        // Keep split pane references valid: drop the pane that showed the
-        // closed tab and shift pane indices that pointed past it.
-        if let Some(split) = &mut self.workspace_split {
-            for slot in [&mut split.left_tab, &mut split.right_tab] {
-                if let Some(i) = *slot {
-                    if i == index {
-                        *slot = None;
-                    } else if i > index {
-                        *slot = Some(i - 1);
-                    }
-                }
-            }
-            // If both panes are empty, unsplit.
-            if split.left_tab.is_none() && split.right_tab.is_none() {
-                self.workspace_split = None;
+        // Empty the pane that showed the closed tab, shift later pane indices
+        // down, and move focus off an emptied focused pane if another pane
+        // still has a connection.
+        self.panes.clear_tab(index);
+        self.panes.shift_indices(index);
+        if self.panes.focused_tab().is_none() {
+            if let Some(leaf) = self.panes.first_tab_leaf() {
+                self.panes.focused_leaf = leaf;
             }
         }
+        self.sync_active_tab();
         if let Some(channel) = &closed.channel {
             let _ = channel.close();
         }

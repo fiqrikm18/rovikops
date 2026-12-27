@@ -12,9 +12,8 @@
 
 mod connections;
 mod panels;
+mod panes;
 mod tabs;
-#[cfg(test)]
-mod tests;
 mod workspace;
 
 use std::sync::mpsc;
@@ -28,7 +27,8 @@ use crate::settings_panel::ResetConfirmation;
 use crate::theme::{self, GuiSettings};
 
 use connections::MESSAGE_POLL_INTERVAL;
-use tabs::{SplitState, Tab, UiMessage};
+use panes::PaneTree;
+use tabs::{Tab, UiMessage};
 
 fn apply_theme(ctx: &egui::Context, settings: &GuiSettings) {
     theme::apply_style(ctx, &settings.palette);
@@ -53,7 +53,7 @@ pub(crate) struct RovikApp {
     show_inspector: bool,
     focus_terminal: bool,
     terminal_focused: bool,
-    workspace_split: Option<SplitState>,
+    panes: PaneTree,
     ui_tx: mpsc::Sender<UiMessage>,
     ui_rx: mpsc::Receiver<UiMessage>,
     prompt_tx: mpsc::Sender<PendingPrompt>,
@@ -106,7 +106,7 @@ impl RovikApp {
             show_inspector: true,
             focus_terminal: false,
             terminal_focused: false,
-            workspace_split: None,
+            panes: PaneTree::new(),
             ui_tx,
             ui_rx,
             prompt_tx,
@@ -173,11 +173,17 @@ impl RovikApp {
         }
         if input.key_pressed(Key::D) {
             if input.modifiers.shift {
-                self.toggle_workspace_split(true);
+                self.split_workspace(true);
             } else {
-                self.toggle_workspace_split(false);
+                self.split_workspace(false);
             }
         }
+    }
+
+    /// Re-derive `active_tab` from the focused pane so the status bar,
+    /// inspector, and tab strip agree with what the workspace shows.
+    fn sync_active_tab(&mut self) {
+        self.active_tab = self.panes.focused_tab();
     }
 }
 
@@ -202,8 +208,8 @@ impl eframe::App for RovikApp {
         if self.show_inspector {
             self.show_inspector_panel(ctx);
         }
-        let session_to_close = self.show_central_panel(ctx);
-        if let Some(session) = session_to_close {
+        let sessions_to_close = self.show_central_panel(ctx);
+        for session in sessions_to_close {
             self.spawn_session_close(session);
         }
         self.show_settings_window(ctx);

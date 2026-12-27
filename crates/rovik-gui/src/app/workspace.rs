@@ -1,8 +1,16 @@
-//! Central tabbed workspace, terminal pane, and split workspace rendering.
+//! Central tabbed workspace: the tab strip, the tmux-style pane tree, and the
+//! terminal panes they render.
+//!
+//! The workspace is a [`PaneTree`]: every leaf shows at most one tab and can be
+//! split into two panes, so the workspace grows beyond two panes. Tabs are
+//! placed by clicking a tab pill (swaps into the focused pane), by dragging a
+//! tab pill onto a pane, or automatically when a new connection is made. The
+//! window resize grips are registered last so they win hit-testing over the
+//! terminals that fill the panel.
 
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, FontFamily, FontId, Frame, Layout, Pos2, Rect,
-    ResizeDirection, RichText, Sense, Stroke, Ui, Vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Layout, Pos2, Rect,
+    ResizeDirection, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use rovik_ssh::SshSession;
 
@@ -14,9 +22,10 @@ use crate::theme::{self, Palette, font_medium};
 use crate::widgets::{EmptyState, IconButton, empty_state, paint_dot, tab_pill};
 
 use super::RovikApp;
-use super::tabs::{SplitState, Tab, TabStatus};
+use super::panes::{PaneNode, PaneTree};
+use super::tabs::{Tab, TabStatus};
 
-/// Configuration for rendering a single terminal pane.
+/// Configuration for rendering one terminal pane's content.
 struct PaneConfig<'a> {
     ui: &'a mut Ui,
     ctx: &'a egui::Context,
@@ -30,124 +39,81 @@ struct PaneConfig<'a> {
     copy_clicked: &'a mut bool,
 }
 
-/// Configuration for rendering a split workspace.
-struct SplitConfig<'a> {
+/// Configuration for rendering one pane header.
+struct PaneHeaderConfig<'a> {
     ui: &'a mut Ui,
+    leaf_id: u64,
+    status_color: &'a Color32,
+    target: &'a str,
+    palette: &'a Palette,
+    copy_clicked: &'a mut bool,
+    split_leaf: &'a mut Option<u64>,
+    close_pane: &'a mut Option<u64>,
+    /// The root pane cannot be collapsed, so it hides the close-pane button.
+    is_root: bool,
+}
+
+/// Mutable state threaded through the recursive pane render. Actions the user
+/// triggers (split, close pane, drop a tab) are collected into flags here and
+/// applied after the tree is drawn, so the tree can be borrowed immutably for
+/// layout while still mutating tabs and focus.
+struct PaneRenderCtx<'a> {
     ctx: &'a egui::Context,
-    split: &'a mut SplitState,
     palette: &'a Palette,
     font_size: f32,
     line_height: f32,
     cursor_style: theme::CursorStyle,
     cursor_blink: bool,
-    copy_clicked: &'a mut bool,
-    toggle_split: &'a mut bool,
+    tabs: &'a mut [Tab],
     focus_terminal: &'a mut bool,
     terminal_focused: &'a mut bool,
-    tabs: &'a mut [Tab],
+    focused_leaf: &'a mut u64,
+    copy_clicked: &'a mut bool,
+    split_leaf: &'a mut Option<u64>,
+    close_pane: &'a mut Option<u64>,
+    drop_tab: &'a mut Option<(u64, usize)>,
+    sessions_to_close: &'a mut Vec<SshSession>,
+    /// Draw the accent focus ring around the focused pane; only meaningful
+    /// when more than one pane is visible.
+    draw_focus_ring: bool,
 }
 
 impl RovikApp {
-    pub(super) fn toggle_workspace_split(&mut self, horizontal: bool) {
-        let existing = self.workspace_split.take();
-        match existing {
-            None => {
-                self.workspace_split = Some(SplitState {
-                    horizontal,
-                    fraction: 0.5,
-                    left_tab: self.active_tab,
-                    right_tab: None,
-                });
-            }
-            Some(split) if split.horizontal == horizontal => {
-                // Same orientation already split: collapse back to one pane.
-                self.active_tab = split.left_tab;
-            }
-            Some(split) => {
-                // Different orientation: re-orient, preserving both panes.
-                self.workspace_split = Some(SplitState {
-                    horizontal,
-                    fraction: split.fraction,
-                    left_tab: split.left_tab,
-                    right_tab: split.right_tab,
-                });
-            }
-        }
+    /// Split the focused pane tmux-style: the pane keeps its tab, a new empty
+    /// pane appears beside or below it, and focus moves to the new pane.
+    pub(super) fn split_workspace(&mut self, horizontal: bool) {
+        self.panes.split_focused(horizontal);
+        self.sync_active_tab();
     }
 
-    pub(super) fn show_central_panel(&mut self, ctx: &egui::Context) -> Option<SshSession> {
+    pub(super) fn show_central_panel(&mut self, ctx: &egui::Context) -> Vec<SshSession> {
         let mut select_index = None;
         let mut close_index = None;
         let mut close_other_index = None;
         let mut new_tab_clicked = false;
         let mut copy_screen_clicked = false;
-        let mut toggle_split = false;
-        let mut session_to_close = None;
+        let mut split_leaf: Option<u64> = None;
+        let mut close_pane: Option<u64> = None;
+        let mut drop_tab: Option<(u64, usize)> = None;
+        let mut sessions_to_close: Vec<SshSession> = Vec::new();
+
         let palette = self.settings.palette.clone();
         let font_size = self.settings.font_size;
         let line_height = self.settings.line_height;
         let cursor_style = self.settings.cursor_style;
         let cursor_blink = self.settings.cursor_blink;
         let mut focus_terminal = self.focus_terminal;
-        let mut terminal_focused = self.terminal_focused;
+        let mut terminal_focused = false;
+        let draw_focus_ring = self.panes.leaf_count() > 1;
 
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| {
-                let rect = ui.available_rect_before_wrap();
-                ui.painter().rect_filled(rect, 0.0, palette.surface_color());
+                let panel_rect = ui.available_rect_before_wrap();
+                ui.painter()
+                    .rect_filled(panel_rect, 0.0, palette.surface_color());
 
-                let available = ui.available_rect_before_wrap();
-                let border = 6.0;
-
-                let right_rect = Rect::from_min_size(
-                    Pos2::new(available.right() - border, available.top()),
-                    Vec2::new(border, available.height()),
-                );
-                let right_response = ui.interact(
-                    right_rect,
-                    egui::Id::new(ids::RESIZE_RIGHT),
-                    egui::Sense::drag(),
-                );
-                if right_response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                        ResizeDirection::East,
-                    ));
-                }
-                right_response.on_hover_cursor(CursorIcon::ResizeHorizontal);
-
-                let bottom_rect = Rect::from_min_size(
-                    Pos2::new(available.left(), available.bottom() - border),
-                    Vec2::new(available.width(), border),
-                );
-                let bottom_response = ui.interact(
-                    bottom_rect,
-                    egui::Id::new(ids::RESIZE_BOTTOM),
-                    egui::Sense::drag(),
-                );
-                if bottom_response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                        ResizeDirection::South,
-                    ));
-                }
-                bottom_response.on_hover_cursor(CursorIcon::ResizeVertical);
-
-                let corner_rect = Rect::from_min_size(
-                    Pos2::new(available.right() - border, available.bottom() - border),
-                    Vec2::splat(border),
-                );
-                let corner_response = ui.interact(
-                    corner_rect,
-                    egui::Id::new(ids::RESIZE_CORNER),
-                    egui::Sense::drag(),
-                );
-                if corner_response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                        ResizeDirection::SouthEast,
-                    ));
-                }
-                corner_response.on_hover_cursor(CursorIcon::ResizeSouthEast);
-
+                // ---- Tab strip ----
                 Frame::NONE
                     .inner_margin(margin_xy(dim::TAB_BAR_PADDING_H, 0.0))
                     .show(ui, |ui| {
@@ -169,12 +135,14 @@ impl RovikApp {
                                             &tooltip,
                                             &palette,
                                         );
+                                        // Drag source: carrying the pill carries
+                                        // the tab index as a drop payload.
+                                        response.dnd_set_drag_payload(index);
                                         if pill_response.close_clicked {
                                             close_index = Some(index);
                                         } else if pill_response.clicked {
                                             select_index = Some(index);
                                         }
-                                        // Right-click context menu on tab pill
                                         response.context_menu(|ui| {
                                             if ui.button("Close tab").clicked() {
                                                 close_index = Some(index);
@@ -204,21 +172,30 @@ impl RovikApp {
                         );
                     });
 
+                // ---- Tab strip actions ----
                 if let Some(index) = select_index {
-                    Self::select_tab_in_focused_pane(self, index);
-                    focus_terminal = self.focus_terminal;
+                    if index < self.tabs.len() {
+                        let focused = self.panes.focused_leaf;
+                        self.panes.swap_tab_into_leaf(focused, index);
+                        if self.tabs[index].status.is_connected() {
+                            focus_terminal = true;
+                        }
+                        self.sync_active_tab();
+                    }
                 }
                 if let Some(index) = close_index {
                     self.close_tab(index);
                 }
                 if let Some(keep_index) = close_other_index {
-                    let keep_id = self.tabs[keep_index].id;
-                    self.tabs.retain(|tab| tab.id == keep_id);
-                    // Only one tab remains, so a split no longer makes sense.
-                    self.workspace_split = None;
-                    self.active_tab = Some(0);
-                    if self.tabs[0].status.is_connected() {
-                        self.focus_terminal = true;
+                    if keep_index < self.tabs.len() {
+                        let keep_id = self.tabs[keep_index].id;
+                        self.tabs.retain(|tab| tab.id == keep_id);
+                        // Only one tab remains: collapse to a single pane.
+                        self.panes = PaneTree::single(Some(0));
+                        self.sync_active_tab();
+                        if self.tabs[0].status.is_connected() {
+                            focus_terminal = true;
+                        }
                     }
                 }
                 if new_tab_clicked {
@@ -226,98 +203,127 @@ impl RovikApp {
                     self.focus_quick_connect = true;
                 }
 
-                match self.workspace_split.take() {
-                    None => {
-                        let Some(index) = self.active_tab.filter(|&index| index < self.tabs.len())
-                        else {
-                            self.active_tab = None;
-                            focus_terminal = false;
-                            terminal_focused = false;
-                            let clicked = empty_state(
-                                ui,
-                                &palette,
-                                EmptyState::new(
-                                    Icon::Terminal,
-                                    "No open terminal tabs",
-                                    "Pick a host or use quick connect.",
-                                )
-                                .action("Quick connect"),
-                            );
-                            if clicked {
-                                self.show_navigator = true;
-                                self.focus_quick_connect = true;
-                                ctx.request_repaint();
-                            }
-                            return;
-                        };
-
-                        let (status_color, target) = {
-                            let tab = &self.tabs[index];
-                            (tab.status.color(&palette), tab.target.clone())
-                        };
-
-                        show_pane_header(
-                            ui,
-                            index,
-                            &status_color,
-                            &target,
-                            &palette,
-                            &mut copy_screen_clicked,
-                            &mut toggle_split,
-                        );
-
-                        let tab = self.tabs.get_mut(index).expect("index out of bounds");
-                        let (session, tf) = render_pane_content(PaneConfig {
-                            ui,
-                            ctx,
-                            tab,
-                            palette: &palette,
-                            font_size,
-                            line_height,
-                            cursor_style,
-                            cursor_blink,
-                            request_focus: focus_terminal,
-                            copy_clicked: &mut copy_screen_clicked,
-                        });
-                        terminal_focused = tf;
-                        if session.is_some() {
-                            session_to_close = session;
-                        }
+                // ---- Pane tree ----
+                // Capture focus fresh: the tab-strip actions above (close,
+                // close-others) may have moved or recreated the tree.
+                let mut focused_leaf = self.panes.focused_leaf;
+                if self.tabs.is_empty() {
+                    self.active_tab = None;
+                    focus_terminal = false;
+                    terminal_focused = false;
+                    let clicked = empty_state(
+                        ui,
+                        &palette,
+                        EmptyState::new(
+                            Icon::Terminal,
+                            "No open terminal tabs",
+                            "Pick a host or use quick connect.",
+                        )
+                        .action("Quick connect"),
+                    );
+                    if clicked {
+                        self.show_navigator = true;
+                        self.focus_quick_connect = true;
+                        ctx.request_repaint();
                     }
-                    Some(mut split) => {
-                        show_split_panes(SplitConfig {
-                            ui,
+                } else {
+                    let tree_rect = ui.available_rect_before_wrap();
+                    if tree_rect.width() > 0.0 && tree_rect.height() > 0.0 {
+                        let mut pane_ctx = PaneRenderCtx {
                             ctx,
-                            split: &mut split,
                             palette: &palette,
                             font_size,
                             line_height,
                             cursor_style,
                             cursor_blink,
-                            copy_clicked: &mut copy_screen_clicked,
-                            toggle_split: &mut toggle_split,
+                            tabs: &mut self.tabs,
                             focus_terminal: &mut focus_terminal,
                             terminal_focused: &mut terminal_focused,
-                            tabs: &mut self.tabs,
-                        });
-
-                        if toggle_split {
-                            // Split button pressed: collapse back to a single
-                            // pane, keeping the first pane's tab active. Leave
-                            // workspace_split as None (taken above) to close.
-                            self.active_tab = split.left_tab;
-                            if let Some(index) = split.left_tab {
-                                if let Some(tab) = self.tabs.get(index) {
-                                    if tab.status.is_connected() {
-                                        focus_terminal = true;
-                                    }
-                                }
-                            }
-                        } else {
-                            self.workspace_split = Some(split);
-                        }
+                            focused_leaf: &mut focused_leaf,
+                            copy_clicked: &mut copy_screen_clicked,
+                            split_leaf: &mut split_leaf,
+                            close_pane: &mut close_pane,
+                            drop_tab: &mut drop_tab,
+                            sessions_to_close: &mut sessions_to_close,
+                            draw_focus_ring,
+                        };
+                        render_pane_node(ui, &mut self.panes.root, tree_rect, true, &mut pane_ctx);
                     }
                 }
+
+                // ---- Pane tree actions (after the tree is drawn) ----
+                self.panes.focused_leaf = focused_leaf;
+                if let Some((leaf, tab)) = drop_tab {
+                    if tab < self.tabs.len() {
+                        self.panes.swap_tab_into_leaf(leaf, tab);
+                        self.panes.focused_leaf = leaf;
+                        if self.tabs[tab].status.is_connected() {
+                            focus_terminal = true;
+                        }
+                        self.sync_active_tab();
+                    }
+                }
+                if let Some(leaf) = split_leaf {
+                    self.panes.split_leaf(leaf, false);
+                    self.sync_active_tab();
+                }
+                if let Some(leaf) = close_pane {
+                    if let Some(tab) = self.panes.leaf_tab(leaf) {
+                        self.close_tab(tab);
+                    }
+                    self.panes.remove_leaf(leaf);
+                    self.sync_active_tab();
+                }
+
+                // ---- Window resize grips ----
+                // Registered last so they win hit-testing over the terminal
+                // that fills this panel; otherwise the terminal swallows the
+                // edge drag and the borderless window cannot be resized.
+                let border = 6.0;
+                let right_rect = Rect::from_min_size(
+                    Pos2::new(panel_rect.right() - border, panel_rect.top()),
+                    Vec2::new(border, panel_rect.height()),
+                );
+                let right_response =
+                    ui.interact(right_rect, egui::Id::new(ids::RESIZE_RIGHT), Sense::drag());
+                if right_response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                        ResizeDirection::East,
+                    ));
+                }
+                right_response.on_hover_cursor(CursorIcon::ResizeHorizontal);
+
+                let bottom_rect = Rect::from_min_size(
+                    Pos2::new(panel_rect.left(), panel_rect.bottom() - border),
+                    Vec2::new(panel_rect.width(), border),
+                );
+                let bottom_response = ui.interact(
+                    bottom_rect,
+                    egui::Id::new(ids::RESIZE_BOTTOM),
+                    Sense::drag(),
+                );
+                if bottom_response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                        ResizeDirection::South,
+                    ));
+                }
+                bottom_response.on_hover_cursor(CursorIcon::ResizeVertical);
+
+                let corner_rect = Rect::from_min_size(
+                    Pos2::new(panel_rect.right() - border, panel_rect.bottom() - border),
+                    Vec2::splat(border),
+                );
+                let corner_response = ui.interact(
+                    corner_rect,
+                    egui::Id::new(ids::RESIZE_CORNER),
+                    Sense::drag(),
+                );
+                if corner_response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                        ResizeDirection::SouthEast,
+                    ));
+                }
+                corner_response.on_hover_cursor(CursorIcon::ResizeSouthEast);
             });
 
         // Right-click context menu on the workspace area. Open state is
@@ -348,7 +354,7 @@ impl RovikApp {
                     close_after = true;
                 }
                 if ui.button("Split workspace").clicked() {
-                    self.toggle_workspace_split(false);
+                    self.split_workspace(false);
                     close_after = true;
                 }
                 ui.separator();
@@ -370,48 +376,267 @@ impl RovikApp {
 
         self.focus_terminal = focus_terminal;
         self.terminal_focused = terminal_focused;
+        sessions_to_close
+    }
+}
 
-        session_to_close
+/// Recursively render a pane tree node into `rect`.
+fn render_pane_node(
+    ui: &mut Ui,
+    node: &mut PaneNode,
+    rect: Rect,
+    is_root: bool,
+    ctx: &mut PaneRenderCtx<'_>,
+) {
+    match node {
+        PaneNode::Leaf { id, tab } => {
+            let id = *id;
+            let tab = *tab;
+            render_leaf(ui, rect, id, tab, is_root, ctx);
+        }
+        PaneNode::Branch {
+            id,
+            horizontal,
+            fraction,
+            first,
+            second,
+        } => {
+            let branch_id = *id;
+            let horizontal = *horizontal;
+            let divider = panel::DIVIDER_WIDTH;
+            let total = if horizontal {
+                rect.height()
+            } else {
+                rect.width()
+            };
+            let cross = if horizontal {
+                rect.width()
+            } else {
+                rect.height()
+            };
+            let min_pane = if horizontal {
+                120.0_f32.min((total - divider).max(0.0) * 0.5)
+            } else {
+                (panel::WORKSPACE_MIN * 0.5).min((total - divider).max(0.0) * 0.5)
+            };
+            let max_first = (total - divider - min_pane).max(min_pane);
+            let mut first_size = if total > 0.0 {
+                (*fraction * total).clamp(min_pane, max_first)
+            } else {
+                0.0
+            };
+            let second_size = (total - first_size - divider).max(0.0);
+
+            let first_rect = if horizontal {
+                Rect::from_min_size(rect.min, Vec2::new(cross, first_size))
+            } else {
+                Rect::from_min_size(rect.min, Vec2::new(first_size, cross))
+            };
+            let second_rect = if horizontal {
+                Rect::from_min_size(
+                    Pos2::new(rect.min.x, rect.min.y + first_size + divider),
+                    Vec2::new(cross, second_size),
+                )
+            } else {
+                Rect::from_min_size(
+                    Pos2::new(rect.min.x + first_size + divider, rect.min.y),
+                    Vec2::new(second_size, cross),
+                )
+            };
+
+            // Children first, so the drag handle registered below wins
+            // hit-testing over the terminals that fill the panes.
+            let mut first_child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(first_rect)
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            render_pane_node(&mut first_child, first, first_rect, false, ctx);
+            let mut second_child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(second_rect)
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            render_pane_node(&mut second_child, second, second_rect, false, ctx);
+
+            // Drag handle centered on the divider.
+            let handle_rect = if horizontal {
+                Rect::from_center_size(
+                    Pos2::new(rect.center().x, rect.min.y + first_size + divider * 0.5),
+                    Vec2::new(cross, dim::SPLIT_HANDLE_WIDTH),
+                )
+            } else {
+                Rect::from_center_size(
+                    Pos2::new(rect.min.x + first_size + divider * 0.5, rect.center().y),
+                    Vec2::new(dim::SPLIT_HANDLE_WIDTH, cross),
+                )
+            };
+            let drag = ui
+                .interact(
+                    handle_rect,
+                    egui::Id::new((ids::WORKSPACE_SPLITTER, branch_id)),
+                    egui::Sense::drag(),
+                )
+                .on_hover_cursor(if horizontal {
+                    CursorIcon::ResizeVertical
+                } else {
+                    CursorIcon::ResizeHorizontal
+                });
+            let mut new_fraction = *fraction;
+            if drag.dragged() && total > 0.0 {
+                let delta = if horizontal {
+                    drag.drag_delta().y
+                } else {
+                    drag.drag_delta().x
+                };
+                let min_fraction = min_pane / total;
+                let max_fraction = (1.0 - (min_pane + divider) / total).max(min_fraction);
+                new_fraction = ((first_size + delta) / total).clamp(min_fraction, max_fraction);
+            }
+            *fraction = new_fraction;
+            first_size = if total > 0.0 {
+                (new_fraction * total).clamp(min_pane, max_first)
+            } else {
+                0.0
+            };
+
+            // Divider line, highlighted while dragged.
+            let divider_rect = if horizontal {
+                Rect::from_min_size(
+                    Pos2::new(rect.min.x, rect.min.y + first_size),
+                    Vec2::new(cross, divider),
+                )
+            } else {
+                Rect::from_min_size(
+                    Pos2::new(rect.min.x + first_size, rect.min.y),
+                    Vec2::new(divider, cross),
+                )
+            };
+            let divider_color = if drag.dragged() {
+                ctx.palette.border_focus_color()
+            } else {
+                ctx.palette.border_color()
+            };
+            ui.painter().rect_filled(divider_rect, 0.0, divider_color);
+        }
+    }
+}
+
+/// Render one leaf: its focus/drop surface, header, and terminal (or the empty
+/// pane hint).
+fn render_leaf(
+    ui: &mut Ui,
+    rect: Rect,
+    id: u64,
+    tab: Option<usize>,
+    is_root: bool,
+    ctx: &mut PaneRenderCtx<'_>,
+) {
+    let tab_count = ctx.tabs.len();
+
+    // Focus + drop surface. Registered before the header/terminal so those win
+    // on their own areas, but it still geometrically contains the pointer for
+    // drag-and-drop (egui reports `contains_pointer` for every widget under
+    // the pointer, not just the top-most).
+    let pane_response = ui.interact(rect, egui::Id::new(("pane", id)), Sense::click());
+    if pane_response.clicked() {
+        *ctx.focused_leaf = id;
+        *ctx.focus_terminal = true;
+    }
+    let dragging = egui::DragAndDrop::has_payload_of_type::<usize>(ctx.ctx);
+    let hover_drop = pane_response.dnd_hover_payload::<usize>();
+    if let Some(dropped) = pane_response.dnd_release_payload::<usize>() {
+        *ctx.drop_tab = Some((id, *dropped));
     }
 
-    fn select_tab_in_focused_pane(&mut self, index: usize) {
-        match &mut self.workspace_split {
-            None => {
-                self.active_tab = Some(index);
-                self.focus_terminal = self
-                    .tabs
-                    .get(index)
-                    .is_some_and(|tab| tab.status.is_connected());
-            }
-            Some(split) => {
-                // Fill the empty second pane first so a split can show two
-                // different connections; once both are full, move the first
-                // pane's tab.
-                if split.right_tab.is_none() {
-                    split.right_tab = Some(index);
-                } else {
-                    split.left_tab = Some(index);
+    // Drop highlight, else the focus ring when several panes are visible.
+    if hover_drop.is_some() {
+        ui.painter().rect(
+            rect,
+            CornerRadius::ZERO,
+            Color32::TRANSPARENT,
+            Stroke::new(2.0_f32, ctx.palette.border_focus_color()),
+            StrokeKind::Inside,
+        );
+    } else if ctx.draw_focus_ring && id == *ctx.focused_leaf {
+        ui.painter().rect(
+            rect,
+            CornerRadius::ZERO,
+            Color32::TRANSPARENT,
+            Stroke::new(1.0_f32, ctx.palette.border_focus_color()),
+            StrokeKind::Inside,
+        );
+    }
+
+    match tab {
+        Some(index) if index < tab_count => {
+            let (status_color, target) = {
+                let tab = &ctx.tabs[index];
+                (tab.status.color(ctx.palette), tab.target.clone())
+            };
+            show_pane_header(PaneHeaderConfig {
+                ui,
+                leaf_id: id,
+                status_color: &status_color,
+                target: &target,
+                palette: ctx.palette,
+                copy_clicked: ctx.copy_clicked,
+                split_leaf: ctx.split_leaf,
+                close_pane: ctx.close_pane,
+                is_root,
+            });
+            let leaf_focused = id == *ctx.focused_leaf;
+            let request = *ctx.focus_terminal && leaf_focused;
+            let tab_ref = ctx.tabs.get_mut(index).expect("index checked above");
+            let (session, focused) = render_pane_content(PaneConfig {
+                ui,
+                ctx: ctx.ctx,
+                tab: tab_ref,
+                palette: ctx.palette,
+                font_size: ctx.font_size,
+                line_height: ctx.line_height,
+                cursor_style: ctx.cursor_style,
+                cursor_blink: ctx.cursor_blink,
+                request_focus: request,
+                copy_clicked: ctx.copy_clicked,
+            });
+            if focused {
+                *ctx.focused_leaf = id;
+                // Consume the one-shot focus request now that the terminal has
+                // focus, so it stops stealing focus from other widgets.
+                if request {
+                    *ctx.focus_terminal = false;
                 }
-                self.focus_terminal = self
-                    .tabs
-                    .get(index)
-                    .is_some_and(|tab| tab.status.is_connected());
             }
+            *ctx.terminal_focused |= focused;
+            if let Some(session) = session {
+                ctx.sessions_to_close.push(session);
+            }
+        }
+        _ => {
+            let hint = if dragging {
+                "Drop a tab here"
+            } else {
+                "No tab in this pane"
+            };
+            show_empty_pane(ui, ctx.palette, hint);
         }
     }
 }
 
 /// Render the header for a single pane.
-fn show_pane_header(
-    ui: &mut Ui,
-    index: usize,
-    status_color: &Color32,
-    target: &str,
-    palette: &Palette,
-    copy_clicked: &mut bool,
-    toggle_split: &mut bool,
-) {
-    let _ = index;
+fn show_pane_header(config: PaneHeaderConfig<'_>) {
+    let PaneHeaderConfig {
+        ui,
+        leaf_id,
+        status_color,
+        target,
+        palette,
+        copy_clicked,
+        split_leaf,
+        close_pane,
+        is_root,
+    } = config;
     let header_frame = Frame::NONE
         .inner_margin(margin_xy(space::THREE, 0.0))
         .show(ui, |ui| {
@@ -434,15 +659,27 @@ fn show_pane_header(
                             .color(palette.text_muted_color()),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if !is_root
+                            && IconButton::new(Icon::Close, palette)
+                                .tooltip("Close pane")
+                                .show(ui)
+                                .clicked()
+                        {
+                            *close_pane = Some(leaf_id);
+                        }
+                        if IconButton::new(Icon::Split, palette)
+                            .tooltip("Split pane (Ctrl+D)")
+                            .show(ui)
+                            .clicked()
+                        {
+                            *split_leaf = Some(leaf_id);
+                        }
                         if IconButton::new(Icon::Copy, palette)
                             .tooltip("Copy screen text")
                             .show(ui)
                             .clicked()
                         {
                             *copy_clicked = true;
-                        }
-                        if IconButton::new(Icon::Split, palette).show(ui).clicked() {
-                            *toggle_split = true;
                         }
                     });
                 },
@@ -487,6 +724,7 @@ fn render_pane_content(config: PaneConfig<'_>) -> (Option<SshSession>, bool) {
         cursor_blink,
         accepts_input,
         request_focus,
+        tab_id: tab.id,
     };
     let response = terminal_view(ui, &mut tab.terminal, &config_inner);
     let terminal_focused = response.focused;
@@ -512,224 +750,6 @@ fn render_pane_content(config: PaneConfig<'_>) -> (Option<SshSession>, bool) {
         *copy_clicked = false;
     }
     (session_to_close, terminal_focused)
-}
-
-fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
-    let SplitConfig {
-        ui,
-        ctx,
-        split,
-        palette,
-        font_size,
-        line_height,
-        cursor_style,
-        cursor_blink,
-        copy_clicked,
-        toggle_split,
-        focus_terminal,
-        terminal_focused,
-        tabs,
-    } = config;
-
-    let mut session_to_close = None;
-    let horizontal = split.horizontal;
-    let available = ui.available_rect_before_wrap();
-    let divider = panel::DIVIDER_WIDTH;
-    // Extent along the split axis (width for a vertical split, height for a
-    // horizontal split) and across it.
-    let total = if horizontal {
-        available.height()
-    } else {
-        available.width()
-    };
-    let cross = if horizontal {
-        available.width()
-    } else {
-        available.height()
-    };
-    let min_pane = if horizontal {
-        120.0_f32.min((total - divider).max(0.0) * 0.5)
-    } else {
-        (panel::WORKSPACE_MIN * 0.5).min((total - divider).max(0.0) * 0.5)
-    };
-    let max_first = (total - divider - min_pane).max(min_pane);
-    let mut first = if total > 0.0 {
-        (split.fraction * total).clamp(min_pane, max_first)
-    } else {
-        0.0
-    };
-
-    // Drag handle centered on the divider.
-    let handle_rect = if horizontal {
-        Rect::from_center_size(
-            Pos2::new(
-                available.center().x,
-                available.min.y + first + divider * 0.5,
-            ),
-            Vec2::new(cross, dim::SPLIT_HANDLE_WIDTH),
-        )
-    } else {
-        Rect::from_center_size(
-            Pos2::new(
-                available.min.x + first + divider * 0.5,
-                available.center().y,
-            ),
-            Vec2::new(dim::SPLIT_HANDLE_WIDTH, cross),
-        )
-    };
-    let drag = ui
-        .interact(
-            handle_rect,
-            egui::Id::new(ids::WORKSPACE_SPLITTER),
-            egui::Sense::drag(),
-        )
-        .on_hover_cursor(if horizontal {
-            CursorIcon::ResizeVertical
-        } else {
-            CursorIcon::ResizeHorizontal
-        });
-    let mut new_fraction = split.fraction;
-    if drag.dragged() && total > 0.0 {
-        let delta = if horizontal {
-            drag.drag_delta().y
-        } else {
-            drag.drag_delta().x
-        };
-        let min_fraction = min_pane / total;
-        let max_fraction = (1.0 - (min_pane + divider) / total).max(min_fraction);
-        new_fraction = ((first + delta) / total).clamp(min_fraction, max_fraction);
-    }
-    first = if total > 0.0 {
-        (new_fraction * total).clamp(min_pane, max_first)
-    } else {
-        0.0
-    };
-    let second = (total - first - divider).max(0.0);
-
-    let divider_rect = if horizontal {
-        Rect::from_min_size(
-            Pos2::new(available.min.x, available.min.y + first),
-            Vec2::new(cross, divider),
-        )
-    } else {
-        Rect::from_min_size(
-            Pos2::new(available.min.x + first, available.min.y),
-            Vec2::new(divider, cross),
-        )
-    };
-    let divider_color = if drag.dragged() {
-        palette.border_focus_color()
-    } else {
-        palette.border_color()
-    };
-    ui.painter().rect_filled(divider_rect, 0.0, divider_color);
-
-    let first_rect = if horizontal {
-        Rect::from_min_size(available.min, Vec2::new(cross, first))
-    } else {
-        Rect::from_min_size(available.min, Vec2::new(first, cross))
-    };
-    let second_rect = if horizontal {
-        Rect::from_min_size(
-            Pos2::new(available.min.x, available.min.y + first + divider),
-            Vec2::new(cross, second),
-        )
-    } else {
-        Rect::from_min_size(
-            Pos2::new(available.min.x + first + divider, available.min.y),
-            Vec2::new(second, cross),
-        )
-    };
-    let first_hint = if horizontal {
-        "No tab in top pane"
-    } else {
-        "No tab in left pane"
-    };
-    let second_hint = if horizontal {
-        "No tab in bottom pane"
-    } else {
-        "No tab in right pane"
-    };
-
-    let mut first_child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(first_rect)
-            .layout(Layout::top_down(Align::Center)),
-    );
-    if let Some(index) = split.left_tab.filter(|&index| index < tabs.len()) {
-        let tab = tabs.get_mut(index).expect("index out of bounds");
-        let status_color = tab.status.color(palette);
-        let target = tab.target.clone();
-        show_pane_header(
-            &mut first_child,
-            index,
-            &status_color,
-            &target,
-            palette,
-            copy_clicked,
-            toggle_split,
-        );
-        let (session, tf) = render_pane_content(PaneConfig {
-            ui: &mut first_child,
-            ctx,
-            tab,
-            palette,
-            font_size,
-            line_height,
-            cursor_style,
-            cursor_blink,
-            request_focus: *focus_terminal,
-            copy_clicked,
-        });
-        *terminal_focused = tf;
-        if session.is_some() {
-            session_to_close = session;
-        }
-    } else {
-        show_empty_pane(&mut first_child, palette, first_hint);
-    }
-
-    let mut second_child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(second_rect)
-            .layout(Layout::top_down(Align::Center)),
-    );
-    if let Some(index) = split.right_tab.filter(|&index| index < tabs.len()) {
-        let tab = tabs.get_mut(index).expect("index out of bounds");
-        let status_color = tab.status.color(palette);
-        let target = tab.target.clone();
-        show_pane_header(
-            &mut second_child,
-            index,
-            &status_color,
-            &target,
-            palette,
-            copy_clicked,
-            toggle_split,
-        );
-        let (session, tf) = render_pane_content(PaneConfig {
-            ui: &mut second_child,
-            ctx,
-            tab,
-            palette,
-            font_size,
-            line_height,
-            cursor_style,
-            cursor_blink,
-            request_focus: *focus_terminal,
-            copy_clicked,
-        });
-        *terminal_focused = tf;
-        if session.is_some() {
-            session_to_close = session;
-        }
-    } else {
-        show_empty_pane(&mut second_child, palette, second_hint);
-    }
-
-    split.fraction = new_fraction;
-
-    session_to_close
 }
 
 fn show_empty_pane(ui: &mut Ui, palette: &Palette, hint: &str) {
