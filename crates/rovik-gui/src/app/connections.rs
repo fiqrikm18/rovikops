@@ -24,17 +24,6 @@ impl RovikApp {
         if target.is_empty() {
             return;
         }
-        if let Some(index) = self
-            .tabs
-            .iter()
-            .position(|tab| tab.target == target && tab.status.is_live())
-        {
-            self.active_tab = Some(index);
-            if self.tabs[index].status.is_connected() {
-                self.focus_terminal = true;
-            }
-            return;
-        }
 
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;

@@ -41,10 +41,6 @@ impl TabStatus {
         }
     }
 
-    pub(super) fn is_live(&self) -> bool {
-        matches!(self, Self::Connecting | Self::Connected)
-    }
-
     pub(super) fn is_connected(&self) -> bool {
         matches!(self, Self::Connected)
     }
