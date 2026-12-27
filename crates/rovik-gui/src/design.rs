@@ -83,8 +83,6 @@ pub mod dim {
     /// Cards, islands, and modals — 8px radius.
     pub const CARD_RADIUS: f32 = 8.0;
     pub const ISLAND_RADIUS: f32 = 8.0;
-    /// Borderless window corners — 12px radius.
-    pub const WINDOW_RADIUS: f32 = 12.0;
     /// Settings window and prompt dialog width limits.
     pub const MODAL_WIDTH: f32 = 400.0;
     pub const MODAL_MIN_WIDTH: f32 = 320.0;
