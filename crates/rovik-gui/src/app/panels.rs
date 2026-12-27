@@ -34,7 +34,6 @@ impl RovikApp {
         let palette = self.settings.palette.clone();
         let _nav_selected = self.show_navigator;
         let toggle_nav = false;
-        let mut open_settings = false;
         egui::TopBottomPanel::top(ids::TOOLBAR)
             .exact_height(dim::TOOLBAR_HEIGHT)
             .frame(
@@ -62,14 +61,6 @@ impl RovikApp {
                             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
                         drag_response.on_hover_cursor(CursorIcon::Move);
-                        // if IconButton::new(Icon::PanelLeft, &palette)
-                        //     .selected(nav_selected)
-                        //     .tooltip("Toggle sidebar (Ctrl+B)")
-                        //     .show(ui)
-                        //     .clicked()
-                        // {
-                        //     toggle_nav = true;
-                        // }
                         let (icon_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(dim::ICON_MEDIUM), Sense::hover());
                         paint_icon(
@@ -142,7 +133,7 @@ impl RovikApp {
                                 .show(ui)
                                 .clicked()
                             {
-                                open_settings = true;
+                                self.open_settings();
                             }
                         });
                     },
@@ -150,9 +141,6 @@ impl RovikApp {
             });
         if toggle_nav {
             self.show_navigator = !self.show_navigator;
-        }
-        if open_settings {
-            self.open_settings();
         }
     }
 
