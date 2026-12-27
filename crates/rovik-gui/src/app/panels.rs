@@ -1,0 +1,507 @@
+//! Toolbar, status bar, rail, navigator, inspector, settings, and prompt views.
+
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Frame, Layout, Rect, RichText, Sense, Stroke, StrokeKind,
+    Vec2,
+};
+
+use crate::design::{dim, margin_all, margin_xy, panel, space, text};
+use crate::hosts::{HostsAction, HostsPanel};
+use crate::icons::{Icon, paint_icon};
+use crate::ids;
+use crate::prompt_dialog::PromptOutcome;
+use crate::settings_panel::settings_panel;
+use crate::theme::font_semibold;
+use crate::widgets::{
+    self, EmptyState, IconButton, badge, empty_state, hairline, island_frame, paint_dot,
+    section_caption, tool_window_header,
+};
+
+use super::RovikApp;
+use super::tabs::TabStatus;
+
+struct InspectorInfo {
+    status: &'static str,
+    color: Color32,
+    target: String,
+    cols: u16,
+    rows: u16,
+    connected: bool,
+}
+
+impl RovikApp {
+    pub(super) fn show_toolbar(&mut self, ctx: &egui::Context) {
+        let palette = self.settings.palette.clone();
+        let nav_selected = self.show_navigator;
+        let mut toggle_nav = false;
+        let mut open_settings = false;
+        egui::TopBottomPanel::top(ids::TOOLBAR)
+            .exact_height(dim::TOOLBAR_HEIGHT)
+            .frame(
+                Frame::NONE
+                    .fill(palette.surface_color())
+                    .inner_margin(margin_xy(space::THREE, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), dim::TOOLBAR_HEIGHT),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(space::TWO, 0.0);
+                        if IconButton::new(Icon::PanelLeft, &palette)
+                            .selected(nav_selected)
+                            .tooltip("Toggle sidebar (Ctrl+B)")
+                            .show(ui)
+                            .clicked()
+                        {
+                            toggle_nav = true;
+                        }
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(dim::ICON_MEDIUM), Sense::hover());
+                        paint_icon(
+                            ui.painter(),
+                            icon_rect,
+                            Icon::Project,
+                            palette.text_secondary_color(),
+                        );
+                        ui.label(
+                            RichText::new("Rovik")
+                                .font(font_semibold(text::SECTION_TITLE))
+                                .color(palette.text_color()),
+                        );
+                        ui.label(
+                            RichText::new("·")
+                                .size(text::BODY)
+                                .color(palette.text_muted_color()),
+                        );
+                        ui.label(
+                            RichText::new("Default project")
+                                .size(text::BODY)
+                                .color(palette.text_secondary_color()),
+                        );
+                        let (chevron_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(dim::ICON_SMALL), Sense::hover());
+                        paint_icon(
+                            ui.painter(),
+                            chevron_rect,
+                            Icon::ChevronDown,
+                            palette.text_muted_color(),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if IconButton::new(Icon::Settings, &palette)
+                                .tooltip("Settings")
+                                .show(ui)
+                                .clicked()
+                            {
+                                open_settings = true;
+                            }
+                        });
+                    },
+                );
+            });
+        if toggle_nav {
+            self.show_navigator = !self.show_navigator;
+        }
+        if open_settings {
+            self.open_settings();
+        }
+    }
+
+    pub(super) fn show_status_bar(&mut self, ctx: &egui::Context) {
+        let palette = self.settings.palette.clone();
+        let active = self
+            .active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| {
+                (
+                    tab.status.color(&palette),
+                    tab.status.label(),
+                    tab.target.clone(),
+                    tab.terminal.cols(),
+                    tab.terminal.rows(),
+                )
+            });
+        egui::TopBottomPanel::bottom(ids::STATUS_BAR)
+            .exact_height(dim::STATUS_BAR_HEIGHT)
+            .frame(
+                Frame::NONE
+                    .fill(palette.surface_color())
+                    .inner_margin(margin_xy(space::THREE, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), dim::STATUS_BAR_HEIGHT),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(space::TWO, 0.0);
+                        let (dot_color, label) = match &active {
+                            Some((color, status, target, _, _)) => {
+                                (*color, format!("{status} · {target}"))
+                            }
+                            None => (
+                                palette.text_muted_color(),
+                                "No active connection".to_owned(),
+                            ),
+                        };
+                        let (dot_rect, _) = ui
+                            .allocate_exact_size(Vec2::splat(dim::STATUS_DOT_SIZE), Sense::hover());
+                        paint_dot(ui.painter(), dot_rect.center(), dot_color);
+                        ui.label(
+                            RichText::new(label)
+                                .size(text::META)
+                                .color(palette.text_muted_color()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if let Some((_, _, _, cols, rows)) = &active {
+                                ui.label(
+                                    RichText::new(format!("{cols}×{rows} · SSH"))
+                                        .size(text::META)
+                                        .color(palette.text_muted_color()),
+                                );
+                            }
+                        });
+                    },
+                );
+            });
+    }
+
+    pub(super) fn show_rail_panel(&mut self, ctx: &egui::Context) {
+        let palette = self.settings.palette.clone();
+        let inspector_selected = self.show_inspector;
+        let mut toggle_inspector = false;
+        let mut open_settings = false;
+        egui::SidePanel::left(ids::RAIL)
+            .resizable(false)
+            .default_width(panel::RAIL_WIDTH)
+            .width_range(panel::RAIL_WIDTH..=panel::RAIL_WIDTH)
+            .frame(Frame::NONE.fill(palette.surface_color()))
+            .show(ctx, |ui| {
+                ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.add_space(space::TWO);
+                    // Active project icon. A real project model lands in
+                    // `rovik-core`; for now the rail shows the default project.
+                    let (tile_rect, tile_response) =
+                        ui.allocate_exact_size(Vec2::splat(panel::RAIL_ICON_SIZE), Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect(
+                        tile_rect,
+                        CornerRadius::same(panel::RAIL_ICON_RADIUS as u8),
+                        palette.panel_color(),
+                        Stroke::new(dim::HAIRLINE, palette.border_color()),
+                        StrokeKind::Inside,
+                    );
+                    paint_icon(
+                        painter,
+                        Rect::from_center_size(tile_rect.center(), Vec2::splat(dim::ICON_MEDIUM)),
+                        Icon::Project,
+                        palette.text_secondary_color(),
+                    );
+                    tile_response.on_hover_text("Default project");
+                    ui.add_space(space::TWO);
+                    let (separator_rect, _) = ui.allocate_exact_size(
+                        Vec2::new(panel::RAIL_ICON_SIZE - space::THREE, dim::HAIRLINE),
+                        Sense::hover(),
+                    );
+                    ui.painter().hline(
+                        separator_rect.x_range(),
+                        separator_rect.center().y,
+                        Stroke::new(dim::HAIRLINE, palette.border_color()),
+                    );
+                    ui.add_space(space::TWO);
+                    if IconButton::new(Icon::PanelRight, &palette)
+                        .size(panel::RAIL_ICON_SIZE)
+                        .icon_size(dim::ICON_MEDIUM)
+                        .radius(panel::RAIL_ICON_RADIUS)
+                        .selected(inspector_selected)
+                        .tooltip("Inspector (Ctrl+I)")
+                        .show(ui)
+                        .clicked()
+                    {
+                        toggle_inspector = true;
+                    }
+                    let bottom_height = panel::RAIL_ICON_SIZE * 2.0 + space::ONE + space::TWO;
+                    let remaining = ui.available_height() - bottom_height;
+                    if remaining > 0.0 {
+                        ui.add_space(remaining);
+                    }
+                    if IconButton::new(Icon::Settings, &palette)
+                        .size(panel::RAIL_ICON_SIZE)
+                        .icon_size(dim::ICON_MEDIUM)
+                        .tooltip("Settings")
+                        .show(ui)
+                        .clicked()
+                    {
+                        open_settings = true;
+                    }
+                    ui.add_space(space::ONE);
+                    IconButton::new(Icon::Lock, &palette)
+                        .size(panel::RAIL_ICON_SIZE)
+                        .icon_size(dim::ICON_MEDIUM)
+                        .enabled(false)
+                        .tooltip("Credential vault (not available yet)")
+                        .show(ui);
+                    ui.add_space(space::TWO);
+                });
+            });
+        if toggle_inspector {
+            self.show_inspector = !self.show_inspector;
+        }
+        if open_settings {
+            self.open_settings();
+        }
+    }
+
+    pub(super) fn show_navigator_panel(&mut self, ctx: &egui::Context) {
+        let palette = self.settings.palette.clone();
+        let pending_targets: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| matches!(tab.status, TabStatus::Connecting))
+            .map(|tab| tab.target.clone())
+            .collect();
+        let active_targets: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| matches!(tab.status, TabStatus::Connected))
+            .map(|tab| tab.target.clone())
+            .collect();
+        let selected_target = self
+            .active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| tab.target.clone());
+        let focus_quick_connect = self.focus_quick_connect;
+        self.focus_quick_connect = false;
+        let quick_connect = &mut self.quick_connect;
+        let aliases = &self.aliases;
+        let config_error = self.config_error.as_deref();
+        let mut action = None;
+
+        egui::SidePanel::left(ids::NAVIGATOR)
+            .resizable(true)
+            .default_width(panel::NAV_WIDTH)
+            .width_range(panel::NAV_MIN..=panel::NAV_MAX)
+            .frame(
+                Frame::NONE
+                    .fill(palette.surface_color())
+                    .inner_margin(margin_all(panel::ISLAND_GUTTER)),
+            )
+            .show(ctx, |ui| {
+                island_frame(&palette).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    action = HostsPanel {
+                        quick_connect,
+                        aliases,
+                        config_error,
+                        pending_targets: &pending_targets,
+                        active_targets: &active_targets,
+                        selected_target: selected_target.as_deref(),
+                        focus_quick_connect,
+                        palette: &palette,
+                    }
+                    .show(ui);
+                });
+            });
+
+        match action {
+            Some(HostsAction::Connect(target)) => self.connect_tab(ctx, target),
+            Some(HostsAction::Reload) => self.reload_config(),
+            Some(HostsAction::Hide) => self.show_navigator = false,
+            None => {}
+        }
+    }
+
+    pub(super) fn show_settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings {
+            return;
+        }
+        let palette = self.settings.palette.clone();
+        let mut open = self.show_settings;
+        let mut changed = false;
+        egui::Window::new("Settings")
+            .id(egui::Id::new(ids::SETTINGS_WINDOW))
+            .open(&mut open)
+            .resizable(true)
+            .default_width(dim::MODAL_WIDTH)
+            .min_width(dim::MODAL_MIN_WIDTH)
+            .frame(widgets::dialog_frame(&palette))
+            .show(ctx, |ui| {
+                changed = settings_panel(ui, &mut self.settings, &mut self.reset_confirmation);
+            });
+        if changed {
+            self.theme_dirty = true;
+            ctx.request_repaint();
+        }
+        if !open {
+            self.show_settings = false;
+            self.reset_confirmation.reset();
+        }
+    }
+
+    pub(super) fn show_inspector_panel(&mut self, ctx: &egui::Context) {
+        let palette = self.settings.palette.clone();
+        let info = self
+            .active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| InspectorInfo {
+                status: tab.status.label(),
+                color: tab.status.color(&palette),
+                target: tab.target.clone(),
+                cols: tab.terminal.cols(),
+                rows: tab.terminal.rows(),
+                connected: tab.status.is_connected(),
+            });
+        let mut hide_inspector = false;
+        egui::SidePanel::right(ids::INSPECTOR)
+            .resizable(true)
+            .default_width(panel::INSPECTOR_WIDTH)
+            .width_range(panel::INSPECTOR_MIN..=panel::INSPECTOR_MAX)
+            .frame(
+                Frame::NONE
+                    .fill(palette.surface_color())
+                    .inner_margin(margin_all(panel::ISLAND_GUTTER)),
+            )
+            .show(ctx, |ui| {
+                island_frame(&palette).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    tool_window_header(ui, "Inspector", &palette, |ui| {
+                        if IconButton::new(Icon::Hide, &palette)
+                            .tooltip("Hide inspector (Ctrl+I)")
+                            .show(ui)
+                            .clicked()
+                        {
+                            hide_inspector = true;
+                        }
+                    });
+                    Frame::NONE
+                        .inner_margin(margin_all(space::THREE))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            let Some(info) = &info else {
+                                empty_state(
+                                    ui,
+                                    &palette,
+                                    EmptyState::new(
+                                        Icon::Terminal,
+                                        "No active tab",
+                                        "Open a terminal tab to inspect its connection.",
+                                    ),
+                                );
+                                return;
+                            };
+
+                            section_caption(ui, "Active tab", &palette);
+                            ui.add_space(space::TWO);
+                            egui::Grid::new(ids::INSPECTOR_GRID)
+                                .num_columns(2)
+                                .spacing([space::TWO, space::TWO])
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("Status")
+                                            .size(text::META)
+                                            .color(palette.text_muted_color()),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = space::ONE;
+                                        let (dot_rect, _) = ui.allocate_exact_size(
+                                            Vec2::splat(dim::STATUS_DOT_SIZE),
+                                            Sense::hover(),
+                                        );
+                                        paint_dot(ui.painter(), dot_rect.center(), info.color);
+                                        ui.label(
+                                            RichText::new(info.status)
+                                                .size(text::BODY)
+                                                .color(palette.text_color()),
+                                        );
+                                    });
+                                    ui.end_row();
+                                    ui.label(
+                                        RichText::new("Target")
+                                            .size(text::META)
+                                            .color(palette.text_muted_color()),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&info.target)
+                                                .size(text::BODY)
+                                                .color(palette.text_color()),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.end_row();
+                                    ui.label(
+                                        RichText::new("Dimensions")
+                                            .size(text::META)
+                                            .color(palette.text_muted_color()),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{}×{}", info.cols, info.rows))
+                                            .size(text::BODY)
+                                            .color(palette.text_color()),
+                                    );
+                                    ui.end_row();
+                                });
+
+                            ui.add_space(space::FOUR);
+                            hairline(ui, &palette);
+                            ui.add_space(space::FOUR);
+                            section_caption(ui, "Protocols", &palette);
+                            ui.add_space(space::TWO);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = space::ONE;
+                                let ssh_color = if info.connected {
+                                    palette.ssh_accent_color()
+                                } else {
+                                    palette.text_muted_color()
+                                };
+                                badge(ui, "[SSH]", ssh_color, &palette);
+                                badge(ui, "[K8S]", palette.k8s_accent_color(), &palette);
+                                badge(ui, "[SFTP]", palette.sftp_accent_color(), &palette);
+                            });
+
+                            ui.add_space(space::FOUR);
+                            hairline(ui, &palette);
+                            ui.add_space(space::FOUR);
+                            section_caption(ui, "Active tunnels", &palette);
+                            ui.add_space(space::TWO);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = space::ONE;
+                                let (icon_rect, _) = ui.allocate_exact_size(
+                                    Vec2::splat(dim::ICON_SMALL),
+                                    Sense::hover(),
+                                );
+                                paint_icon(
+                                    ui.painter(),
+                                    icon_rect,
+                                    Icon::Host,
+                                    palette.text_muted_color(),
+                                );
+                                ui.label(
+                                    RichText::new("No active tunnels")
+                                        .size(text::BODY)
+                                        .color(palette.text_muted_color()),
+                                );
+                            });
+                        });
+                });
+            });
+        if hide_inspector {
+            self.show_inspector = false;
+        }
+    }
+
+    pub(super) fn show_prompt_dialog(&mut self, ctx: &egui::Context) {
+        let outcome = self
+            .active_prompt
+            .as_mut()
+            .map(|dialog| dialog.show(ctx, &self.settings.palette));
+        if let Some(PromptOutcome::Reply(reply)) = outcome {
+            if let Some(dialog) = self.active_prompt.take() {
+                dialog.pending.reply(reply);
+            }
+            self.focus_terminal = true;
+            self.activate_next_prompt();
+            ctx.request_repaint();
+        }
+    }
+}

@@ -1,0 +1,350 @@
+//! Painted terminal widget: metrics, cells, cursor, focus, and input events.
+
+use std::time::Duration;
+
+use eframe::egui::{self, Event, EventFilter, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+
+use crate::design::dim;
+use crate::ids;
+use crate::theme::{CursorStyle, Palette, font_family_mono_bold};
+
+use super::input::{encode_key, encode_paste, is_text_input_key};
+use super::state::{TerminalState, cell_style};
+
+/// Minimum measured cell or row dimension, guarding against zero-sized fonts.
+const MIN_METRIC: f32 = 1.0;
+/// Thickness and vertical inset of underlines painted under terminal cells.
+const UNDERLINE_THICKNESS: f32 = 1.0;
+const UNDERLINE_OFFSET: f32 = 1.5;
+/// Cursor geometry for the non-block cursor styles.
+const CURSOR_UNDERLINE_HEIGHT: f32 = 2.0;
+const CURSOR_BAR_WIDTH: f32 = 2.0;
+/// Blink cadence: two visual steps per second at `CURSOR_BLINK_HZ`.
+const CURSOR_BLINK_HZ: f64 = 1.6;
+const CURSOR_BLINK_REPAINT: Duration = Duration::from_millis(500);
+
+/// Appearance and focus configuration for [`terminal_view`].
+pub(crate) struct TerminalViewConfig<'a> {
+    pub(crate) palette: &'a Palette,
+    pub(crate) font_size: f32,
+    pub(crate) line_height: f32,
+    pub(crate) cursor_style: CursorStyle,
+    pub(crate) cursor_blink: bool,
+    pub(crate) accepts_input: bool,
+    pub(crate) request_focus: bool,
+}
+
+/// Actions produced by one frame of [`terminal_view`].
+#[derive(Default)]
+pub(crate) struct TerminalResponse {
+    pub(crate) input: Vec<u8>,
+    /// New `(cols, rows)` when the widget resized the parser this frame.
+    pub(crate) resize: Option<(u16, u16)>,
+    pub(crate) copy_requested: bool,
+    /// Whether the terminal widget owns keyboard focus after this frame.
+    pub(crate) focused: bool,
+}
+
+struct CellMetrics {
+    char_width: f32,
+    row_height: f32,
+    glyph_height: f32,
+}
+
+impl CellMetrics {
+    fn text_offset_y(&self) -> f32 {
+        ((self.row_height - self.glyph_height) * 0.5).max(0.0)
+    }
+}
+
+fn measure_cells(ui: &egui::Ui, font_size: f32, line_height: f32) -> CellMetrics {
+    let font_id = FontId::monospace(font_size);
+    let (char_width, glyph_height) =
+        ui.fonts(|fonts| (fonts.glyph_width(&font_id, 'M'), fonts.row_height(&font_id)));
+    CellMetrics {
+        char_width: char_width.max(MIN_METRIC),
+        row_height: (glyph_height * line_height.max(1.0)).max(MIN_METRIC),
+        glyph_height: glyph_height.max(MIN_METRIC),
+    }
+}
+
+fn paint_cells(
+    painter: &egui::Painter,
+    state: &TerminalState,
+    palette: &Palette,
+    font_id: &FontId,
+    bold_font_id: &FontId,
+    metrics: &CellMetrics,
+    origin: Pos2,
+) {
+    let screen = state.screen();
+    let cols = state.cols();
+    let rows = state.rows();
+    let text_offset = metrics.text_offset_y();
+    let default_bg = palette.terminal_bg_color();
+
+    for row in 0..rows {
+        let row_y = origin.y + f32::from(row) * metrics.row_height;
+        let mut col = 0u16;
+        while col < cols {
+            let Some(cell) = screen.cell(row, col) else {
+                col += 1;
+                continue;
+            };
+            if cell.is_wide_continuation() {
+                col += 1;
+                continue;
+            }
+            let style = cell_style(cell, palette);
+            let start_col = col;
+            let mut span = 0u16;
+            let mut text = String::new();
+            while col < cols {
+                let Some(current) = screen.cell(row, col) else {
+                    break;
+                };
+                if current.is_wide_continuation() {
+                    span += 1;
+                    col += 1;
+                    continue;
+                }
+                if cell_style(current, palette) != style {
+                    break;
+                }
+                let contents = current.contents();
+                if contents.is_empty() {
+                    text.push(' ');
+                } else {
+                    text.push_str(contents);
+                }
+                span += 1;
+                if current.is_wide() && col + 1 < cols {
+                    span += 1;
+                    col += 1;
+                }
+                col += 1;
+            }
+
+            let x = origin.x + f32::from(start_col) * metrics.char_width;
+            let run_rect = Rect::from_min_size(
+                Pos2::new(x, row_y),
+                Vec2::new(f32::from(span) * metrics.char_width, metrics.row_height),
+            );
+            if style.bg != default_bg {
+                painter.rect_filled(run_rect, 0.0, style.bg);
+            }
+
+            let has_glyph = text.chars().any(|character| character != ' ');
+            if has_glyph {
+                let glyph_font = if style.bold {
+                    bold_font_id.clone()
+                } else {
+                    font_id.clone()
+                };
+                let galley = painter.layout_no_wrap(text, glyph_font, style.fg);
+                let text_pos = Pos2::new(x, row_y + text_offset);
+                painter.galley(text_pos, galley, style.fg);
+            }
+            if style.underline {
+                let underline_y = row_y + metrics.row_height - UNDERLINE_OFFSET;
+                painter.line_segment(
+                    [
+                        Pos2::new(run_rect.left(), underline_y),
+                        Pos2::new(run_rect.right(), underline_y),
+                    ],
+                    Stroke::new(UNDERLINE_THICKNESS, style.fg),
+                );
+            }
+        }
+    }
+}
+
+fn paint_cursor(
+    painter: &egui::Painter,
+    state: &TerminalState,
+    palette: &Palette,
+    metrics: &CellMetrics,
+    origin: Pos2,
+    style: CursorStyle,
+) {
+    let (row, col) = state.screen().cursor_position();
+    if row >= state.rows() || col >= state.cols() {
+        return;
+    }
+    let x = origin.x + f32::from(col) * metrics.char_width;
+    let y = origin.y + f32::from(row) * metrics.row_height;
+    let color = palette.cursor_color();
+    match style {
+        CursorStyle::Block => {
+            let rect = Rect::from_min_size(
+                Pos2::new(x, y),
+                Vec2::new(metrics.char_width, metrics.row_height),
+            );
+            painter.rect_filled(rect, 0.0, color);
+        }
+        CursorStyle::Underline => {
+            let rect = Rect::from_min_size(
+                Pos2::new(x, y + metrics.row_height - CURSOR_UNDERLINE_HEIGHT),
+                Vec2::new(metrics.char_width, CURSOR_UNDERLINE_HEIGHT),
+            );
+            painter.rect_filled(rect, 0.0, color);
+        }
+        CursorStyle::Bar => {
+            let rect = Rect::from_min_size(
+                Pos2::new(x, y),
+                Vec2::new(CURSOR_BAR_WIDTH, metrics.row_height),
+            );
+            painter.rect_filled(rect, 0.0, color);
+        }
+    }
+}
+
+/// Render the terminal into the remaining space of `ui`.
+///
+/// The widget measures the monospace font, resizes the parser grid to match
+/// the available area, paints visible cells clipped to that area, applies
+/// wheel scrollback when not on the alternate screen, and collects keyboard,
+/// paste, and copy events while focused.
+pub(crate) fn terminal_view(
+    ui: &mut egui::Ui,
+    state: &mut TerminalState,
+    config: &TerminalViewConfig<'_>,
+) -> TerminalResponse {
+    let mut result = TerminalResponse::default();
+    // Register the terminal with this stable id and Sense::click so egui keeps
+    // focus on it across frames; a focus id that is never registered as a
+    // widget is dropped by egui's end-of-pass dead-man switch.
+    let id = egui::Id::new(ids::TERMINAL);
+    let available = ui.available_size();
+    let (_, rect) = ui.allocate_space(available);
+    let response = ui.interact(rect, id, Sense::click());
+
+    if response.clicked() || config.request_focus {
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            id,
+            EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            },
+        );
+    });
+    let focused = ui.memory(|memory| memory.has_focus(id));
+
+    let font_id = FontId::monospace(config.font_size);
+    let bold_font_id = FontId::new(config.font_size, font_family_mono_bold());
+    let metrics = measure_cells(ui, config.font_size, config.line_height);
+    let padded = rect.shrink(dim::TERMINAL_PADDING);
+    let cols = (padded.width().max(0.0) / metrics.char_width)
+        .floor()
+        .max(1.0) as u16;
+    let rows = (padded.height().max(0.0) / metrics.row_height)
+        .floor()
+        .max(0.0) as u16;
+    let rows = rows.max(1);
+    let cols = cols.max(1);
+    if state.resize(rows, cols) {
+        result.resize = Some((state.cols(), state.rows()));
+    }
+
+    if response.hovered() && !state.alternate_screen() {
+        let scroll_delta = ui.input(|input| input.smooth_scroll_delta.y);
+        if scroll_delta.abs() > 0.0 {
+            let lines = ((scroll_delta.abs() / metrics.row_height).round() as usize).max(1);
+            if scroll_delta > 0.0 {
+                state.scroll_up(lines);
+            } else {
+                state.scroll_down(lines);
+            }
+        }
+    }
+
+    if focused && config.accepts_input {
+        let application_cursor = state.application_cursor();
+        let bracketed_paste = state.bracketed_paste();
+        let mut input_bytes = Vec::new();
+        let mut copy_requested = false;
+        ui.input(|input| {
+            let text_modifiers_blocked =
+                input.modifiers.ctrl || input.modifiers.command || input.modifiers.alt;
+            for event in &input.events {
+                match event {
+                    Event::Text(text) => {
+                        if !text_modifiers_blocked {
+                            input_bytes.extend_from_slice(text.as_bytes());
+                        }
+                    }
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        if is_text_input_key(*key)
+                            && !modifiers.ctrl
+                            && !modifiers.command
+                            && !modifiers.alt
+                        {
+                            continue;
+                        }
+                        if let Some(bytes) = encode_key(*key, *modifiers, application_cursor) {
+                            input_bytes.extend_from_slice(&bytes);
+                        }
+                    }
+                    Event::Paste(text) => {
+                        input_bytes.extend_from_slice(&encode_paste(text, bracketed_paste));
+                    }
+                    Event::Copy => copy_requested = true,
+                    _ => {}
+                }
+            }
+        });
+        result.copy_requested = copy_requested;
+        if !input_bytes.is_empty() {
+            state.scroll_to_bottom();
+            result.input = input_bytes;
+        }
+    }
+
+    let painter = ui.painter_at(rect);
+    let default_bg = config.palette.terminal_bg_color();
+    painter.rect_filled(rect, 0.0, default_bg);
+    paint_cells(
+        &painter,
+        state,
+        config.palette,
+        &font_id,
+        &bold_font_id,
+        &metrics,
+        padded.min,
+    );
+
+    let cursor_visible = focused
+        && !state.screen().hide_cursor()
+        && state.scroll_offset() == 0
+        && !state.alternate_screen();
+    if cursor_visible {
+        let blink_on = !config.cursor_blink
+            || (ui.input(|input| input.time) * CURSOR_BLINK_HZ) as i64 % 2 == 0;
+        if blink_on {
+            paint_cursor(
+                &painter,
+                state,
+                config.palette,
+                &metrics,
+                padded.min,
+                config.cursor_style,
+            );
+        }
+        if config.cursor_blink {
+            ui.ctx().request_repaint_after(CURSOR_BLINK_REPAINT);
+        }
+    }
+
+    result.focused = focused;
+    result
+}

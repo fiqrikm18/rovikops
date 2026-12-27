@@ -56,10 +56,14 @@ Modules are listed in the crate docs and land in this order:
   non-interactive command execution.
 - `rovik-cli` subcommands grow as integrations land. It starts with
   the SSH shell and `--command` mode.
-- `rovik-gui` modules: `theme` (palettes, presets, persisted settings),
-  `terminal` (vt100 parser state, key encoding, painted widget),
-  `hosts` (sidebar), `settings_panel`, `prompt_dialog` (modal prompts and
-  the SSH worker bridge), and `app` (orchestration, tabs, eframe `App`).
+- `rovik-gui` uses domain modules with focused submodules. `design`,
+  `icons`, `ids`, `hosts`, and `settings_panel` stay single files.
+  `app` splits into `tabs`, `connections`, `panels`, and `workspace`;
+  `terminal` into `state`, `input`, and `view`; `theme` into `fonts`,
+  `palette`, `style`, and `settings`; `widgets` into `buttons`, `inputs`,
+  `surfaces`, and `tabs`; and `prompt_dialog` into `bridge` and `dialog`.
+  Module roots re-export the crate-facing items, and tests live in each
+  module's `tests.rs`.
 
 ## Tooling and quality gates
 
@@ -100,6 +104,8 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-26 | `rovik-ssh` exposes `ShellChannel`/`ShellEvent` and `SshSession::open_shell_channel`; `SshConfig` exposes `host_aliases` | The GUI needs an event-based shell that streams output, accepts input and resize, and reports close or failure without owning a local terminal or raw mode. The CLI's `open_shell` terminal loop is unchanged. Host aliases let the sidebar list literal `Host` names from the user's SSH config. |
 | 2026-12-26 | GUI dependencies: `eframe` 0.32 (persistence), `vt100` 0.18, `serde` 1 (derive), `tokio` | eframe provides the native window, widgets, clipboard, and local settings storage; vt100 provides VT parsing and screen state; serde persists `GuiSettings`; tokio runs the async SSH tasks. Each is required by a shipped feature, recorded per the dependency rule. |
 | 2026-12-26 | SSH prompt callbacks bridge to the UI through a reply channel; the worker blocks until the modal dialog answers | Keeps connections asynchronous and the window responsive while reusing the existing synchronous `ConnectOptions` prompt handlers. Cancellation returns an I/O error; host-key rejection returns `Ok(false)`. Closing the app cancels pending prompts before shutting down the runtime. |
+| 2026-12-27 | Restyle `rovik-gui` as JetBrains New UI Islands with bundled OFL Inter and JetBrains Mono assets, palette-driven chrome tokens, painter icons, and shared widget helpers | One token catalog in `design.rs`, shared controls in `widgets.rs`, and painted line icons in `icons.rs` keep the chrome consistent without new crates or dependencies. Fonts ship as local OFL files so the build works offline. Built-in palettes refresh from their presets on startup so saved settings pick up the new chrome, while custom palettes stay untouched. Design: `docs/superpowers/specs/2026-12-27-jetbrains-new-ui-restyle-design.md`. |
+| 2026-12-27 | Organize `rovik-gui` as domain module folders with crate-facing re-exports | Keeps module roots navigable while grouping cohesive code: app tabs/connections/panels/workspace, terminal state/input/view, theme fonts/palette/style/settings, widget families, and prompt bridge/dialog. Call sites keep using module-root imports and tests stay beside their domain. |
 
 ## Open questions
 

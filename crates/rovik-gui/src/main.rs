@@ -3,13 +3,18 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod design;
 mod hosts;
+mod icons;
+mod ids;
 mod prompt_dialog;
 mod settings_panel;
 mod terminal;
 mod theme;
+mod widgets;
 
 use app::RovikApp;
+use design::dim;
 use eframe::egui;
 
 fn usage() -> &'static str {
@@ -39,8 +44,8 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 800.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_inner_size([dim::WINDOW_DEFAULT_WIDTH, dim::WINDOW_DEFAULT_HEIGHT])
+            .with_min_inner_size([dim::WINDOW_MIN_WIDTH, dim::WINDOW_MIN_HEIGHT]),
         ..Default::default()
     };
     eframe::run_native(
