@@ -29,6 +29,7 @@ pub(crate) const POPUP_SHADOW: Shadow = Shadow {
 pub(crate) struct Palette {
     pub(crate) surface: Rgb,
     pub(crate) panel: Rgb,
+    pub(crate) glass_surface: Rgb,
     pub(crate) border: Rgb,
     pub(crate) hover: Rgb,
     pub(crate) text: Rgb,
@@ -63,6 +64,7 @@ impl Palette {
         Self {
             surface: color::BG_BASE,
             panel: color::BG_PANEL,
+            glass_surface: color::BG_BASE,
             border: color::BORDER_SUBTLE,
             hover: color::BG_HOVER,
             text: color::TEXT_PRIMARY,
@@ -80,6 +82,7 @@ impl Palette {
         Self {
             surface: [32, 33, 36],
             panel: [42, 44, 48],
+            glass_surface: [32, 33, 36],
             border: [58, 61, 66],
             hover: [55, 58, 64],
             text: [232, 234, 237],
@@ -97,6 +100,7 @@ impl Palette {
         Self {
             surface: [238, 232, 213],
             panel: [245, 240, 224],
+            glass_surface: [238, 232, 213],
             border: [203, 196, 175],
             hover: [223, 216, 195],
             text: [88, 110, 117],
@@ -131,6 +135,7 @@ impl Palette {
         Self {
             surface: [0, 0, 0],
             panel: [16, 16, 16],
+            glass_surface: [0, 0, 0],
             border: [128, 128, 128],
             hover: [48, 48, 48],
             text: [255, 255, 255],
@@ -165,6 +170,7 @@ impl Palette {
     pub(super) fn legacy_rovik_dark() -> Self {
         Self {
             surface: [0x14, 0x16, 0x1A],
+            glass_surface: [0x14, 0x16, 0x1A],
             panel: color::BG_PANEL,
             border: color::BORDER_SUBTLE,
             hover: color::BG_HOVER,
@@ -223,6 +229,14 @@ impl Palette {
     /// Tool window island and modal background.
     pub(crate) fn panel_color(&self) -> Color32 {
         to_color32(self.panel)
+    }
+
+    /// Frosted-glass surface with slight transparency, used for island panels
+    /// on the blurred desktop background.
+    pub(crate) fn glass_surface_color(&self) -> Color32 {
+        // Surface color at ~85% opacity so the blurred background shows through.
+        let c = self.glass_surface;
+        Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 217)
     }
 
     /// 1px input, button, and island outline color.

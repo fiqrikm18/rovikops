@@ -292,6 +292,15 @@ shows the centered empty state.
 and text (`Connected · target`) or `No active connection`. Right side shows
 `cols x rows · SSH` when a tab is active. Text is `11px` muted.
 
+**Glass effect (Windows/Linux):** the native title bar is hidden
+(`with_decorations(false)`) and the window is transparent
+(`with_transparent(true)`). The central panel, toolbar, rail, and status bar
+use `glass_surface` — the surface color at ~85% opacity — so the blurred
+desktop background shows through. The window corner radius is 12px on
+Windows/Linux. Drag-to-move works on the toolbar strip; resize handles live
+on the right, bottom, and bottom-right edges. macOS keeps its native
+decorated title bar with traffic-light buttons.
+
 **Empty and loading states:** the workspace empty state is a centered stack
 with `16px` gaps: `24px` line icon, `13px` semibold heading, `12px` secondary
 helper text, and one primary accent button. The button opens the navigator if

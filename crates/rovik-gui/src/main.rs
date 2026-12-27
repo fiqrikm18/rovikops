@@ -51,6 +51,7 @@ fn main() -> eframe::Result {
     #[cfg(not(target_os = "macos"))]
     {
         viewport = viewport.with_decorations(false);
+        viewport = viewport.with_transparent(true);
     }
 
     let options = eframe::NativeOptions {
