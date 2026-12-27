@@ -184,12 +184,13 @@ without separate chrome styles.
 
 ### 3.4 Icons
 
-Line icons live in `crates/rovik-gui/src/icons.rs`. They are Lucide-style SVG
-glyphs baked at compile time with `stroke="#fff"`, rendered through
-`egui_extras`' SVG loader (`resvg`) as pixel-perfect textures, and tinted at
-paint time via `egui::Image::tint`. Each glyph uses a 24x24 viewBox with
-`stroke-linecap="round"` and `stroke-linejoin="round"`. No icon font or
-external image asset is needed beyond the `egui_extras` `svg` feature.
+Line icons use [Hugeicons](https://hugeicons.com) free Stroke Rounded SVG
+glyphs (MIT licensed), baked at compile time with `stroke="#fff"`. Each icon
+is rendered through `egui::Image` with a tint multiply, so the caller's color
+tint is applied at paint time. `egui_extras`' SVG loader (powered by `resvg`)
+rasterizes each glyph pixel-perfectly at the target size. Glyphs are designed
+on a 24x24 viewBox with `stroke-width="1.5"` and round caps/joins. No icon
+font or external image asset is needed beyond the `egui_extras` `svg` feature.
 
 The icon set covers project/folder, terminal, host/server, chevron right and
 down, plus, close, settings, lock, search, split, copy, reload, panel-left,
