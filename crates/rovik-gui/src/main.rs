@@ -45,7 +45,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([dim::WINDOW_DEFAULT_WIDTH, dim::WINDOW_DEFAULT_HEIGHT])
-            .with_min_inner_size([dim::WINDOW_MIN_WIDTH, dim::WINDOW_MIN_HEIGHT]),
+            .with_min_inner_size([dim::WINDOW_MIN_WIDTH, dim::WINDOW_MIN_HEIGHT])
+            .with_decorations(false),
         ..Default::default()
     };
     eframe::run_native(

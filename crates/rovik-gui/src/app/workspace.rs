@@ -1,7 +1,8 @@
 //! Central tabbed workspace, terminal pane, and split workspace rendering.
 
 use eframe::egui::{
-    self, Align, CursorIcon, Frame, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
+    self, Align, CursorIcon, FontFamily, FontId, Frame, Layout, Pos2, Rect, ResizeDirection,
+    RichText, Sense, Stroke, Ui, Vec2,
 };
 use rovik_ssh::SshSession;
 
@@ -43,6 +44,61 @@ impl RovikApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(palette.surface_color()))
             .show(ctx, |ui| {
+                // Resize borders for the borderless window: thin strips on the
+                // right, bottom, and bottom-right corner. Registered before
+                // content so they only catch edge motion where nothing else is
+                // interactive.
+                let available = ui.available_rect_before_wrap();
+                let border = 6.0;
+
+                let right_rect = Rect::from_min_size(
+                    Pos2::new(available.right() - border, available.top()),
+                    Vec2::new(border, available.height()),
+                );
+                let right_response = ui.interact(
+                    right_rect,
+                    egui::Id::new(ids::RESIZE_RIGHT),
+                    egui::Sense::drag(),
+                );
+                if right_response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                        ResizeDirection::East,
+                    ));
+                }
+                right_response.on_hover_cursor(CursorIcon::ResizeHorizontal);
+
+                let bottom_rect = Rect::from_min_size(
+                    Pos2::new(available.left(), available.bottom() - border),
+                    Vec2::new(available.width(), border),
+                );
+                let bottom_response = ui.interact(
+                    bottom_rect,
+                    egui::Id::new(ids::RESIZE_BOTTOM),
+                    egui::Sense::drag(),
+                );
+                if bottom_response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                        ResizeDirection::South,
+                    ));
+                }
+                bottom_response.on_hover_cursor(CursorIcon::ResizeVertical);
+
+                let corner_rect = Rect::from_min_size(
+                    Pos2::new(available.right() - border, available.bottom() - border),
+                    Vec2::splat(border),
+                );
+                let corner_response = ui.interact(
+                    corner_rect,
+                    egui::Id::new(ids::RESIZE_CORNER),
+                    egui::Sense::drag(),
+                );
+                if corner_response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                        ResizeDirection::SouthEast,
+                    ));
+                }
+                corner_response.on_hover_cursor(CursorIcon::ResizeSouthEast);
+
                 // 40px tab strip with 32px pills and a trailing + button.
                 Frame::NONE
                     .inner_margin(margin_xy(dim::TAB_BAR_PADDING_H, 0.0))
@@ -334,18 +390,42 @@ impl RovikApp {
 }
 
 fn show_connecting(ui: &mut Ui, target: &str, palette: &Palette) {
-    ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
-        let top = ((ui.available_height() - dim::BUTTON_HEIGHT) * 0.5).max(0.0);
-        ui.add_space(top);
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(
-                RichText::new(format!("Connecting to {target}…"))
-                    .size(text::BODY)
-                    .color(palette.text_secondary_color()),
-            );
-        });
-    });
+    let container = ui.available_rect_before_wrap();
+    ui.allocate_rect(container, Sense::hover());
+    if container.width() <= 0.0 || container.height() <= 0.0 {
+        return;
+    }
+
+    let spinner_size = dim::ICON_MEDIUM;
+    let label = format!("Connecting to {target}…");
+    let color = palette.text_secondary_color();
+    let galley = ui.painter().layout_no_wrap(
+        label,
+        FontId::new(text::BODY, FontFamily::Proportional),
+        color,
+    );
+    let row_size = Vec2::new(
+        spinner_size + space::TWO + galley.size().x,
+        spinner_size.max(galley.size().y),
+    );
+    let row_center = container.center();
+    let spinner_center = Pos2::new(
+        row_center.x - row_size.x * 0.5 + spinner_size * 0.5,
+        row_center.y,
+    );
+    let spinner_rect = Rect::from_center_size(spinner_center, Vec2::splat(spinner_size));
+    egui::Spinner::new()
+        .size(spinner_size)
+        .color(color)
+        .paint_at(ui, spinner_rect);
+    ui.painter().galley(
+        Pos2::new(
+            spinner_rect.right() + space::TWO,
+            row_center.y - galley.size().y * 0.5,
+        ),
+        galley,
+        color,
+    );
 }
 
 fn show_secondary_pane(ui: &mut Ui, palette: &Palette) {

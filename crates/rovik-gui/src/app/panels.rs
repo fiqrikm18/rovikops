@@ -1,8 +1,8 @@
 //! Toolbar, status bar, rail, navigator, inspector, settings, and prompt views.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Layout, Rect, RichText, Sense, Stroke, StrokeKind,
-    Vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke,
+    StrokeKind, Vec2,
 };
 
 use crate::design::{dim, margin_all, margin_xy, panel, space, text};
@@ -32,8 +32,8 @@ struct InspectorInfo {
 impl RovikApp {
     pub(super) fn show_toolbar(&mut self, ctx: &egui::Context) {
         let palette = self.settings.palette.clone();
-        let nav_selected = self.show_navigator;
-        let mut toggle_nav = false;
+        let _nav_selected = self.show_navigator;
+        let toggle_nav = false;
         let mut open_settings = false;
         egui::TopBottomPanel::top(ids::TOOLBAR)
             .exact_height(dim::TOOLBAR_HEIGHT)
@@ -48,14 +48,28 @@ impl RovikApp {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(space::TWO, 0.0);
-                        if IconButton::new(Icon::PanelLeft, &palette)
-                            .selected(nav_selected)
-                            .tooltip("Toggle sidebar (Ctrl+B)")
-                            .show(ui)
-                            .clicked()
-                        {
-                            toggle_nav = true;
+                        // Drag-to-move for the borderless window: the whole
+                        // toolbar strip is a drag handle. Buttons registered
+                        // after it win hit-testing on their own areas, so the
+                        // drag area only catches empty-toolbar motion.
+                        let drag_rect = ui.available_rect_before_wrap();
+                        let drag_response = ui.interact(
+                            drag_rect,
+                            egui::Id::new(ids::TOOLBAR_DRAG),
+                            egui::Sense::drag(),
+                        );
+                        if drag_response.drag_started() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
+                        drag_response.on_hover_cursor(CursorIcon::Move);
+                        // if IconButton::new(Icon::PanelLeft, &palette)
+                        //     .selected(nav_selected)
+                        //     .tooltip("Toggle sidebar (Ctrl+B)")
+                        //     .show(ui)
+                        //     .clicked()
+                        // {
+                        //     toggle_nav = true;
+                        // }
                         let (icon_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(dim::ICON_MEDIUM), Sense::hover());
                         paint_icon(

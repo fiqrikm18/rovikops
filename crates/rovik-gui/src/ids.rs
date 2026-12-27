@@ -5,6 +5,14 @@
 
 /// Top toolbar panel id.
 pub(crate) const TOOLBAR: &str = "rovik_toolbar";
+/// Drag handle for moving the borderless window (title bar replacement).
+pub(crate) const TOOLBAR_DRAG: &str = "rovik_toolbar_drag";
+/// Resize border: right edge.
+pub(crate) const RESIZE_RIGHT: &str = "rovik_resize_right";
+/// Resize border: bottom edge.
+pub(crate) const RESIZE_BOTTOM: &str = "rovik_resize_bottom";
+/// Resize border: bottom-right corner.
+pub(crate) const RESIZE_CORNER: &str = "rovik_resize_corner";
 /// Status bar panel id.
 pub(crate) const STATUS_BAR: &str = "rovik_status";
 /// Left project rail panel id.
@@ -62,6 +70,9 @@ mod tests {
             TAB_CLOSE_SUFFIX,
             NAVIGATOR_SCROLL,
             SETTINGS_SCROLL,
+            RESIZE_RIGHT,
+            RESIZE_BOTTOM,
+            RESIZE_CORNER,
         ];
         for (index, id) in all.iter().enumerate() {
             assert!(!id.is_empty(), "id must not be empty");
