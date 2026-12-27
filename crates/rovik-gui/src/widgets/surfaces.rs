@@ -195,12 +195,7 @@ pub(crate) fn empty_state(ui: &mut Ui, palette: &Palette, state: EmptyState<'_>)
     let mut action_clicked = false;
     ui.vertical_centered(|ui| {
         let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(dim::ICON_LARGE), Sense::hover());
-        paint_icon(
-            ui.painter(),
-            icon_rect,
-            state.icon,
-            palette.text_muted_color(),
-        );
+        paint_icon(ui, icon_rect, state.icon, palette.text_muted_color());
         if !state.heading.is_empty() {
             ui.add_space(space::FOUR);
             ui.label(

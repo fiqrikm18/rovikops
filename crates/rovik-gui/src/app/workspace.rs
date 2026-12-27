@@ -434,12 +434,7 @@ fn show_secondary_pane(ui: &mut Ui, palette: &Palette) {
         let top = ((ui.available_height() - total) * 0.5).max(0.0);
         ui.add_space(top);
         let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(dim::ICON_LARGE), Sense::hover());
-        paint_icon(
-            ui.painter(),
-            icon_rect,
-            Icon::Split,
-            palette.text_muted_color(),
-        );
+        paint_icon(ui, icon_rect, Icon::Split, palette.text_muted_color());
         ui.add_space(space::FOUR);
         ui.label(
             RichText::new("Secondary pane")

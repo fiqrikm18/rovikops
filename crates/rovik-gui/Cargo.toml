@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 eframe.workspace = true
+egui_extras = { workspace = true, features = ["svg"] }
 rovik-ssh = { path = "../rovik-ssh" }
 serde.workspace = true
 tokio.workspace = true

@@ -184,17 +184,19 @@ without separate chrome styles.
 
 ### 3.4 Icons
 
-Line icons live in `crates/rovik-gui/src/icons.rs`. They are painted with
-`egui::Painter` on a `16x16` reference grid with a `0.5px` stroke, scaled into
-the requested `12px`, `16px`, or `20px` rect and tinted by the caller. No icon
-font, SVG loader, or icon crate is used.
+Line icons live in `crates/rovik-gui/src/icons.rs`. They are Lucide-style SVG
+glyphs baked at compile time with `stroke="#fff"`, rendered through
+`egui_extras`' SVG loader (`resvg`) as pixel-perfect textures, and tinted at
+paint time via `egui::Image::tint`. Each glyph uses a 24x24 viewBox with
+`stroke-linecap="round"` and `stroke-linejoin="round"`. No icon font or
+external image asset is needed beyond the `egui_extras` `svg` feature.
 
 The icon set covers project/folder, terminal, host/server, chevron right and
 down, plus, close, settings, lock, search, split, copy, reload, panel-left,
-panel-right, hide (eye-off), dot, spinner, and alert. Status dots are painted
-directly as `8px` circles. Protocol badges are painter-drawn pills, not
-buttons. Tests check that every icon path stays inside the reference box and
-that the variant list has no duplicates.
+panel-right, hide (eye-off), minimize, maximize, restore, dot, spinner, and
+alert. Status dots are painted directly as `8px` circles. Protocol badges are
+painter-drawn pills, not buttons. Tests check that every icon has non-empty SVG
+markup and a unique image-loader URI.
 
 ---
 

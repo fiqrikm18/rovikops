@@ -73,6 +73,7 @@ impl RovikApp {
         settings.migrate_legacy_palette();
         settings.sanitize();
         theme::install_fonts(&ctx);
+        egui_extras::install_image_loaders(&ctx);
         apply_theme(&ctx, &settings);
 
         let (ssh_config, config_error) = match SshConfig::load_default() {

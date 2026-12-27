@@ -260,7 +260,7 @@ impl<'a> IconButton<'a> {
             self.palette.text_secondary_color()
         };
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(self.icon_size));
-        paint_icon(painter, icon_rect, self.icon, color);
+        paint_icon(ui, icon_rect, self.icon, color);
 
         let mut response = response;
         if self.enabled {

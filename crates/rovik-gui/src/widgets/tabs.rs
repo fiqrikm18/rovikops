@@ -131,7 +131,7 @@ pub(crate) fn tab_pill(
             palette.text_secondary_color()
         };
         let icon_rect = Rect::from_center_size(close_rect.center(), Vec2::splat(dim::ICON_SMALL));
-        paint_icon(&painter, icon_rect, Icon::Close, close_color);
+        paint_icon(ui, icon_rect, Icon::Close, close_color);
     }
 
     let close_clicked = close_response.clicked();

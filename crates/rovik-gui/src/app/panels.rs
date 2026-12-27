@@ -63,12 +63,7 @@ impl RovikApp {
                         drag_response.on_hover_cursor(CursorIcon::Move);
                         let (icon_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(dim::ICON_MEDIUM), Sense::hover());
-                        paint_icon(
-                            ui.painter(),
-                            icon_rect,
-                            Icon::Project,
-                            palette.text_secondary_color(),
-                        );
+                        paint_icon(ui, icon_rect, Icon::Project, palette.text_secondary_color());
                         ui.label(
                             RichText::new("Rovik")
                                 .font(font_semibold(text::SECTION_TITLE))
@@ -87,7 +82,7 @@ impl RovikApp {
                         let (chevron_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(dim::ICON_SMALL), Sense::hover());
                         paint_icon(
-                            ui.painter(),
+                            ui,
                             chevron_rect,
                             Icon::ChevronDown,
                             palette.text_muted_color(),
@@ -229,7 +224,7 @@ impl RovikApp {
                         StrokeKind::Inside,
                     );
                     paint_icon(
-                        painter,
+                        ui,
                         Rect::from_center_size(tile_rect.center(), Vec2::splat(dim::ICON_MEDIUM)),
                         Icon::Project,
                         palette.text_secondary_color(),
@@ -507,12 +502,7 @@ impl RovikApp {
                                     Vec2::splat(dim::ICON_SMALL),
                                     Sense::hover(),
                                 );
-                                paint_icon(
-                                    ui.painter(),
-                                    icon_rect,
-                                    Icon::Host,
-                                    palette.text_muted_color(),
-                                );
+                                paint_icon(ui, icon_rect, Icon::Host, palette.text_muted_color());
                                 ui.label(
                                     RichText::new("No active tunnels")
                                         .size(text::BODY)
