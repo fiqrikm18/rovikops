@@ -87,7 +87,7 @@ impl HostsPanel<'_> {
                     if self.focus_quick_connect {
                         response.request_focus();
                     }
-                    if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                    if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
                         submit = true;
                     }
                     let target = self.quick_connect.trim().to_owned();
