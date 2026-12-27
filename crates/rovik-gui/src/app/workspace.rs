@@ -42,11 +42,7 @@ impl RovikApp {
         let cursor_blink = self.settings.cursor_blink;
 
         egui::CentralPanel::default()
-            .frame(
-                Frame::NONE
-                    .fill(palette.glass_surface_color())
-                    .corner_radius(dim::WINDOW_RADIUS),
-            )
+            .frame(Frame::NONE.fill(palette.surface_color()))
             .show(ctx, |ui| {
                 // Resize borders for the borderless window: thin strips on the
                 // right, bottom, and bottom-right corner. Registered before
