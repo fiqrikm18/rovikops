@@ -89,9 +89,9 @@ pub mod dim {
     pub const DIALOG_MIN_WIDTH: f32 = 380.0;
     pub const DIALOG_MAX_WIDTH: f32 = 520.0;
     /// Line icons.
-    pub const ICON_SMALL: f32 = 16.0;
-    pub const ICON_MEDIUM: f32 = 20.0;
-    pub const ICON_LARGE: f32 = 24.0;
+    pub const ICON_SMALL: f32 = 12.0;
+    pub const ICON_MEDIUM: f32 = 16.0;
+    pub const ICON_LARGE: f32 = 20.0;
     pub const ICON_STROKE: f32 = 0.5;
     /// Status indicator dot.
     pub const STATUS_DOT_SIZE: f32 = 8.0;
