@@ -214,12 +214,18 @@ impl Icon {
 /// Paint `icon` inside `rect`, tinted with `color`.
 ///
 /// The SVG is baked with `stroke="#fff"` so `egui::Image::tint` multiplies
-/// white by `color`, reproducing the caller's tint exactly. The `egui_extras`
-/// SVG loader must be installed on the context (see [`crate::main`]).
+/// white by `color`, reproducing the caller's tint exactly. The render size is
+/// scaled by `pixels_per_point` so icons stay crisp on high-DPI displays while
+/// still filling `rect`. The `egui_extras` SVG loader must be installed on
+/// the context (see [`crate::main`]).
 pub(crate) fn paint_icon(ui: &mut egui::Ui, rect: Rect, icon: Icon, color: Color32) {
     let svg = icon.svg_markup();
+    // Render at ppi-scaled resolution so the icon stays crisp on high-DPI
+    // screens, then scale down to fill `rect`.
+    let ppi = ui.ctx().pixels_per_point();
+    let size = rect.size() * ppi;
     egui::Image::from_bytes(icon.svg_uri(), svg.as_bytes())
-        .fit_to_exact_size(rect.size())
+        .fit_to_exact_size(size)
         .tint(color)
         .paint_at(ui, rect);
 }
