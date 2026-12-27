@@ -44,12 +44,10 @@ impl RovikApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| {
-                // Paint a rounded background covering the full viewport so
-                // rounded window corners don't show black where egui clears
-                // the viewport to the default color.
+                // Paint a full-bleed background covering the viewport so there
+                // are no gaps between panels.
                 let rect = ui.available_rect_before_wrap();
-                ui.painter()
-                    .rect_filled(rect, dim::WINDOW_RADIUS, palette.surface_color());
+                ui.painter().rect_filled(rect, 0.0, palette.surface_color());
 
                 // Resize borders for the borderless window: thin strips on the
                 // right, bottom, and bottom-right corner. Registered before

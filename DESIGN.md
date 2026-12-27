@@ -241,8 +241,9 @@ placeholder, `[rl]` reload, `[x]` hide or close.
 | **3. Central workspace** | `CentralPanel` | Remaining width | `480px` minimum | `bg-base`, flush with the canvas. Contains the `40px` tab strip, the active pane header, and the padded terminal or split workspace. |
 | **4. Inspector island** | `SidePanel::right("rovik_inspector")` | `260px` | `220px / 380px` | Resizable. Same island treatment as the navigator. Header is `40px` titled "Inspector" with a hide action. Body padding is `12px`. |
 
-**Rounded corners:** the borderless window workspace panel has `12px` corner
-radius via `WINDOW_RADIUS`. Island panels (navigator, inspector, settings,
+**Rounded corners:** the borderless window toolbar rounds the top-left and
+top-right corners, and the project rail rounds the bottom-left corner — all at
+`12px` via `WINDOW_RADIUS`. Island panels (navigator, inspector, settings,
 prompts) use `8px` radius per `ISLAND_RADIUS`.
 
 **Top toolbar** (`40px`, `bg-base`, no border): left sidebar toggle (`28px`
