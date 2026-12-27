@@ -121,15 +121,6 @@ impl RovikApp {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                                 }
                             }
-
-                            ui.add_space(space::FOUR);
-                            if IconButton::new(Icon::Settings, &palette)
-                                .tooltip("Settings")
-                                .show(ui)
-                                .clicked()
-                            {
-                                self.open_settings();
-                            }
                         });
                     },
                 );
