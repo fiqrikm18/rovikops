@@ -96,6 +96,9 @@ impl RovikApp {
         let mut close_pane: Option<u64> = None;
         let mut drop_tab: Option<(u64, usize)> = None;
         let mut sessions_to_close: Vec<SshSession> = Vec::new();
+        // Set when a right-click lands on a tab pill, so the workspace menu
+        // does not open (and overlap) on top of the tab's own menu.
+        let mut right_clicked_tab = false;
 
         let palette = self.settings.palette.clone();
         let font_size = self.settings.font_size;
@@ -138,22 +141,25 @@ impl RovikApp {
                                         // Drag source: carrying the pill carries
                                         // the tab index as a drop payload.
                                         response.dnd_set_drag_payload(index);
+                                        if response.secondary_clicked() {
+                                            right_clicked_tab = true;
+                                        }
                                         if pill_response.close_clicked {
                                             close_index = Some(index);
                                         } else if pill_response.clicked {
                                             select_index = Some(index);
                                         }
                                         response.context_menu(|ui| {
-                                            if ui.button("Close tab").clicked() {
+                                            if menu_item(ui, "Close tab") {
                                                 close_index = Some(index);
                                                 ui.close();
                                             }
-                                            if ui.button("Close other tabs").clicked() {
+                                            if menu_item(ui, "Close other tabs") {
                                                 close_other_index = Some(index);
                                                 ui.close();
                                             }
                                             ui.separator();
-                                            if ui.button("New tab").clicked() {
+                                            if menu_item(ui, "New tab") {
                                                 self.show_navigator = true;
                                                 self.focus_quick_connect = true;
                                                 ui.close();
@@ -332,35 +338,40 @@ impl RovikApp {
         let ctx_menu_open_id = egui::Id::new("workspace_ctx_menu_open");
         let secondary_clicked = ctx.input(|i| i.pointer.secondary_clicked());
         if secondary_clicked {
+            // A right-click on a tab pill opens that tab's own menu instead;
+            // close the workspace menu so the two never overlap.
+            let open = !right_clicked_tab;
             ctx.data_mut(|d| {
-                d.insert_persisted(ctx_menu_open_id, true);
+                d.insert_persisted(ctx_menu_open_id, open);
             });
         }
         let menu_open = ctx.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(ctx_menu_open_id));
         if menu_open {
             let mut window = egui::Window::new("workspace_ctx_menu")
                 .title_bar(false)
-                .collapsible(false);
-            if secondary_clicked {
+                .collapsible(false)
+                .resizable(false)
+                .default_width(200.0);
+            if secondary_clicked && !right_clicked_tab {
                 if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
                     window = window.current_pos(pos);
                 }
             }
             let mut close_after = false;
             window.show(ctx, |ui| {
-                if ui.button("New tab").clicked() {
+                if menu_item(ui, "New tab") {
                     self.show_navigator = true;
                     self.focus_quick_connect = true;
                     close_after = true;
                 }
-                if ui.button("Split workspace").clicked() {
+                if menu_item(ui, "Split workspace") {
                     self.split_workspace(false);
                     close_after = true;
                 }
                 ui.separator();
                 if let Some(index) = self.active_tab {
                     if let Some(tab) = self.tabs.get(index) {
-                        if ui.button("Copy screen text").clicked() {
+                        if menu_item(ui, "Copy screen text") {
                             ctx.copy_text(tab.terminal.copy_text());
                             close_after = true;
                         }
@@ -750,6 +761,47 @@ fn render_pane_content(config: PaneConfig<'_>) -> (Option<SshSession>, bool) {
         *copy_clicked = false;
     }
     (session_to_close, terminal_focused)
+}
+
+/// A context-menu row: plain text that highlights on hover, like a native
+/// menu item, rather than a bordered button. The width is clamped so the
+/// popup stays menu-sized instead of spanning the screen. Returns true when
+/// the item is clicked.
+fn menu_item(ui: &mut Ui, text: &str) -> bool {
+    let font = FontId::new(text::BODY, FontFamily::Proportional);
+    let row_width = ui.available_width().clamp(140.0, 200.0);
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(row_width, dim::COMPACT_BUTTON_HEIGHT),
+        Sense::click(),
+    );
+    let visuals = ui.visuals();
+    let fill = if response.is_pointer_button_down_on() {
+        visuals.widgets.active.bg_fill
+    } else if response.hovered() {
+        visuals.widgets.hovered.bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(dim::COMPACT_BUTTON_RADIUS as u8),
+            fill,
+        );
+    }
+    let text_color = visuals.text_color();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, text_color);
+    ui.painter().galley(
+        Pos2::new(
+            rect.min.x + space::THREE,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        text_color,
+    );
+    response.clicked()
 }
 
 fn show_empty_pane(ui: &mut Ui, palette: &Palette, hint: &str) {
