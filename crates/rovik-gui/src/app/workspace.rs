@@ -65,6 +65,7 @@ impl RovikApp {
     pub(super) fn show_central_panel(&mut self, ctx: &egui::Context) -> Option<SshSession> {
         let mut select_index = None;
         let mut close_index = None;
+        let mut close_other_index = None;
         let mut new_tab_clicked = false;
         let mut copy_screen_clicked = false;
         let mut toggle_split = false;
@@ -147,7 +148,7 @@ impl RovikApp {
                                     let status_color = tab.status.color(&palette);
                                     let tooltip = tab.status.tooltip();
                                     ui.push_id(tab.id, |ui| {
-                                        let response = tab_pill(
+                                        let (response, pill_response) = tab_pill(
                                             ui,
                                             &tab.target,
                                             active,
@@ -155,11 +156,28 @@ impl RovikApp {
                                             &tooltip,
                                             &palette,
                                         );
-                                        if response.close_clicked {
+                                        if pill_response.close_clicked {
                                             close_index = Some(index);
-                                        } else if response.clicked {
+                                        } else if pill_response.clicked {
                                             select_index = Some(index);
                                         }
+                                        // Right-click context menu on tab pill
+                                        response.context_menu(|ui| {
+                                            if ui.button("Close tab").clicked() {
+                                                close_index = Some(index);
+                                                ui.close();
+                                            }
+                                            if ui.button("Close other tabs").clicked() {
+                                                close_other_index = Some(index);
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                            if ui.button("New tab").clicked() {
+                                                self.show_navigator = true;
+                                                self.focus_quick_connect = true;
+                                                ui.close();
+                                            }
+                                        });
                                     });
                                 }
                                 if IconButton::new(Icon::Plus, &palette)
@@ -179,6 +197,14 @@ impl RovikApp {
                 }
                 if let Some(index) = close_index {
                     self.close_tab(index);
+                }
+                if let Some(keep_index) = close_other_index {
+                    let keep_id = self.tabs[keep_index].id;
+                    self.tabs.retain(|tab| tab.id == keep_id);
+                    self.active_tab = Some(0);
+                    if self.tabs[0].status.is_connected() {
+                        self.focus_terminal = true;
+                    }
                 }
                 if new_tab_clicked {
                     self.show_navigator = true;
@@ -275,6 +301,54 @@ impl RovikApp {
                     }
                 }
             });
+
+        // Right-click context menu on the workspace area. Open state is
+        // persisted in egui memory so the menu survives across frames instead
+        // of flashing for a single frame.
+        let ctx_menu_open_id = egui::Id::new("workspace_ctx_menu_open");
+        let secondary_clicked = ctx.input(|i| i.pointer.secondary_clicked());
+        if secondary_clicked {
+            ctx.data_mut(|d| {
+                d.insert_persisted(ctx_menu_open_id, true);
+            });
+        }
+        let menu_open = ctx.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(ctx_menu_open_id));
+        if menu_open {
+            let mut window = egui::Window::new("workspace_ctx_menu")
+                .title_bar(false)
+                .collapsible(false);
+            if secondary_clicked {
+                if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+                    window = window.current_pos(pos);
+                }
+            }
+            let mut close_after = false;
+            window.show(ctx, |ui| {
+                if ui.button("New tab").clicked() {
+                    self.show_navigator = true;
+                    self.focus_quick_connect = true;
+                    close_after = true;
+                }
+                if ui.button("Split workspace").clicked() {
+                    self.toggle_workspace_split(false);
+                    close_after = true;
+                }
+                ui.separator();
+                if let Some(index) = self.active_tab {
+                    if let Some(tab) = self.tabs.get(index) {
+                        if ui.button("Copy screen text").clicked() {
+                            ctx.copy_text(tab.terminal.copy_text());
+                            close_after = true;
+                        }
+                    }
+                }
+            });
+            if close_after || ctx.input(|i| i.pointer.primary_clicked()) {
+                ctx.data_mut(|d| {
+                    d.insert_persisted(ctx_menu_open_id, false);
+                });
+            }
+        }
 
         self.focus_terminal = focus_terminal;
         self.terminal_focused = terminal_focused;

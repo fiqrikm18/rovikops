@@ -1,8 +1,8 @@
 //! Workspace tab pills.
 
 use eframe::egui::{
-    Color32, CornerRadius, FontFamily, FontId, Key, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Color32, CornerRadius, FontFamily, FontId, Key, Pos2, Rect, Response, Sense, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 
 use crate::design::{dim, space, text};
@@ -24,6 +24,9 @@ pub(crate) struct TabPillResponse {
 /// Active tabs use the selected fill and medium label; inactive tabs reveal
 /// their close button on hover. The close glyph is a painter-drawn icon, not
 /// a text character.
+///
+/// Returns the tab pill response and the main interaction response, which can
+/// be used for right-click context menus.
 pub(crate) fn tab_pill(
     ui: &mut Ui,
     title: &str,
@@ -31,7 +34,7 @@ pub(crate) fn tab_pill(
     status_color: Color32,
     tooltip: &str,
     palette: &Palette,
-) -> TabPillResponse {
+) -> (Response, TabPillResponse) {
     let font = if active {
         font_medium(text::BODY)
     } else {
@@ -145,8 +148,11 @@ pub(crate) fn tab_pill(
     if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
         clicked = true;
     }
-    TabPillResponse {
-        clicked,
-        close_clicked,
-    }
+    (
+        response,
+        TabPillResponse {
+            clicked,
+            close_clicked,
+        },
+    )
 }
