@@ -298,8 +298,7 @@ fn arc_points(cx: f32, cy: f32, r: f32, start_deg: f32, end_deg: f32) -> Vec<(f3
         .collect()
 }
 
-/// Paint `icon` centered inside `rect`. Maximize and restore use a bolder
-/// stroke; all line icons get rounded caps.
+/// Paint `icon` centered inside `rect` using the standard 1.5 px stroke.
 pub(crate) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let size = rect.width().min(rect.height());
     if size <= 0.0 {
@@ -309,33 +308,15 @@ pub(crate) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color:
     let scale = size / REFERENCE_SIZE;
     let map =
         |(x, y): (f32, f32)| -> Pos2 { Pos2::new(origin.x + x * scale, origin.y + y * scale) };
-
-    let bold = matches!(icon, Icon::Maximize | Icon::Restore);
-    let stroke_width = if bold {
-        dim::ICON_STROKE * 2.0
-    } else {
-        dim::ICON_STROKE
-    };
-    let stroke = Stroke::new(stroke_width, color);
-    // Radius of the round-cap circles at line endpoints (half the scaled stroke width).
-    let round_radius = (stroke_width * scale * 0.5).max(1.0);
+    let stroke = Stroke::new(dim::ICON_STROKE, color);
 
     for primitive in geometry(icon) {
         match primitive {
             Primitive::Line(points) => {
                 let mapped: Vec<Pos2> = points.iter().copied().map(map).collect();
                 if mapped.len() == 2 {
-                    if round_radius > 0.0 {
-                        painter.circle_filled(mapped[0], round_radius, color);
-                        painter.circle_filled(mapped[1], round_radius, color);
-                    }
                     painter.line_segment([mapped[0], mapped[1]], stroke);
                 } else {
-                    if round_radius > 0.0 {
-                        for &p in &mapped {
-                            painter.circle_filled(p, round_radius, color);
-                        }
-                    }
                     painter.add(Shape::line(mapped, stroke));
                 }
             }
@@ -354,12 +335,6 @@ pub(crate) fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color:
                     .into_iter()
                     .map(map)
                     .collect();
-                if round_radius > 0.0 {
-                    if let (Some(first), Some(last)) = (mapped.first(), mapped.last()) {
-                        painter.circle_filled(*first, round_radius, color);
-                        painter.circle_filled(*last, round_radius, color);
-                    }
-                }
                 painter.add(Shape::line(mapped, stroke));
             }
             Primitive::Circle { cx, cy, r, filled } => {

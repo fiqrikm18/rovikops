@@ -185,9 +185,8 @@ without separate chrome styles.
 ### 3.4 Icons
 
 Line icons live in `crates/rovik-gui/src/icons.rs`. They are painted with
-`egui::Painter` on a `16x16` reference grid with a `1px` stroke, scaled into
-the requested `16px`, `20px`, or `24px` rect and tinted by the caller. Line
-endings are rounded; maximize and restore use a bolder `2px` stroke. No icon
+`egui::Painter` on a `16x16` reference grid with a `0.5px` stroke, scaled into
+the requested `12px`, `16px`, or `20px` rect and tinted by the caller. No icon
 font, SVG loader, or icon crate is used.
 
 The icon set covers project/folder, terminal, host/server, chevron right and
