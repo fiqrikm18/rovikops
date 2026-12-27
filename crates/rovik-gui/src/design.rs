@@ -92,7 +92,7 @@ pub mod dim {
     pub const ICON_SMALL: f32 = 16.0;
     pub const ICON_MEDIUM: f32 = 20.0;
     pub const ICON_LARGE: f32 = 24.0;
-    pub const ICON_STROKE: f32 = 1.5;
+    pub const ICON_STROKE: f32 = 1.0;
     /// Status indicator dot.
     pub const STATUS_DOT_SIZE: f32 = 8.0;
     /// Hairline borders and separators.

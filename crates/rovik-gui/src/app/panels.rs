@@ -102,21 +102,13 @@ impl RovikApp {
                             palette.text_muted_color(),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if IconButton::new(Icon::Settings, &palette)
-                                .tooltip("Settings")
-                                .show(ui)
-                                .clicked()
-                            {
-                                open_settings = true;
-                            }
                             if !cfg!(target_os = "macos") {
-                                ui.add_space(space::TWO);
-                                if IconButton::new(Icon::Minimize, &palette)
-                                    .tooltip("Minimize")
+                                if IconButton::new(Icon::Close, &palette)
+                                    .tooltip("Close")
                                     .show(ui)
                                     .clicked()
                                 {
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 }
                                 let maximized =
                                     ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -135,13 +127,22 @@ impl RovikApp {
                                     ));
                                 }
                                 ui.add_space(space::TWO);
-                                if IconButton::new(Icon::Close, &palette)
-                                    .tooltip("Close")
+                                if IconButton::new(Icon::Minimize, &palette)
+                                    .tooltip("Minimize")
                                     .show(ui)
                                     .clicked()
                                 {
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                                 }
+                            }
+
+                            ui.add_space(space::FOUR);
+                            if IconButton::new(Icon::Settings, &palette)
+                                .tooltip("Settings")
+                                .show(ui)
+                                .clicked()
+                            {
+                                open_settings = true;
                             }
                         });
                     },
