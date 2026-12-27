@@ -51,6 +51,12 @@ pub(crate) enum Icon {
     PanelRight,
     /// Hide a tool window.
     Hide,
+    /// Minimize window.
+    Minimize,
+    /// Maximize window.
+    Maximize,
+    /// Restore window from maximized.
+    Restore,
     /// Status dot.
     Dot,
     /// Loading indicator.
@@ -62,7 +68,7 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon variant, used by geometry tests.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Project,
         Self::Terminal,
         Self::Host,
@@ -79,6 +85,9 @@ impl Icon {
         Self::PanelLeft,
         Self::PanelRight,
         Self::Hide,
+        Self::Minimize,
+        Self::Maximize,
+        Self::Restore,
         Self::Dot,
         Self::Spinner,
         Self::Alert,
@@ -241,6 +250,17 @@ fn geometry(icon: Icon) -> &'static [Primitive] {
             },
             Primitive::Line(&[(3.0, 3.0), (13.0, 13.0)]),
         ],
+        Icon::Minimize => &[Primitive::Line(&[(4.0, 8.0), (12.0, 8.0)])],
+        Icon::Maximize => &[Primitive::Closed(&[
+            (4.0, 4.0),
+            (12.0, 4.0),
+            (12.0, 12.0),
+            (4.0, 12.0),
+        ])],
+        Icon::Restore => &[
+            Primitive::Closed(&[(2.0, 2.0), (10.0, 2.0), (10.0, 10.0), (2.0, 10.0)]),
+            Primitive::Closed(&[(6.0, 6.0), (14.0, 6.0), (14.0, 14.0), (6.0, 14.0)]),
+        ],
         Icon::Dot => &[Primitive::Circle {
             cx: 8.0,
             cy: 8.0,
@@ -377,6 +397,6 @@ mod tests {
             assert!(!seen.contains(&icon), "duplicate icon {icon:?}");
             seen.push(icon);
         }
-        assert_eq!(seen.len(), 19);
+        assert_eq!(seen.len(), 22);
     }
 }

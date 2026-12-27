@@ -109,6 +109,40 @@ impl RovikApp {
                             {
                                 open_settings = true;
                             }
+                            if !cfg!(target_os = "macos") {
+                                ui.add_space(space::TWO);
+                                if IconButton::new(Icon::Minimize, &palette)
+                                    .tooltip("Minimize")
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                                }
+                                let maximized =
+                                    ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                                let max_icon = if maximized {
+                                    Icon::Restore
+                                } else {
+                                    Icon::Maximize
+                                };
+                                if IconButton::new(max_icon, &palette)
+                                    .tooltip(if maximized { "Restore" } else { "Maximize" })
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                        !maximized,
+                                    ));
+                                }
+                                ui.add_space(space::TWO);
+                                if IconButton::new(Icon::Close, &palette)
+                                    .tooltip("Close")
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            }
                         });
                     },
                 );
