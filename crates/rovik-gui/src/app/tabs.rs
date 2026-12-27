@@ -86,3 +86,11 @@ pub(super) fn next_active_after_close(
         Some(closed.min(len - 2))
     }
 }
+
+/// State for a split workspace: which tab each pane shows and the divider
+/// fraction.
+pub(crate) struct SplitState {
+    pub(crate) fraction: f32,
+    pub(crate) left_tab: Option<usize>,
+    pub(crate) right_tab: Option<usize>,
+}

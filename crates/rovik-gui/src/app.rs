@@ -28,7 +28,7 @@ use crate::settings_panel::ResetConfirmation;
 use crate::theme::{self, GuiSettings};
 
 use connections::MESSAGE_POLL_INTERVAL;
-use tabs::{Tab, UiMessage};
+use tabs::{SplitState, Tab, UiMessage};
 
 fn apply_theme(ctx: &egui::Context, settings: &GuiSettings) {
     theme::apply_style(ctx, &settings.palette);
@@ -53,7 +53,7 @@ pub(crate) struct RovikApp {
     show_inspector: bool,
     focus_terminal: bool,
     terminal_focused: bool,
-    workspace_split: Option<f32>,
+    workspace_split: Option<SplitState>,
     ui_tx: mpsc::Sender<UiMessage>,
     ui_rx: mpsc::Receiver<UiMessage>,
     prompt_tx: mpsc::Sender<PendingPrompt>,

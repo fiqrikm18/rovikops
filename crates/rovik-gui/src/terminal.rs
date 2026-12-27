@@ -12,4 +12,4 @@ mod tests;
 mod view;
 
 pub(crate) use state::{DEFAULT_COLS, DEFAULT_ROWS, TerminalState};
-pub(crate) use view::{TerminalResponse, TerminalViewConfig, terminal_view};
+pub(crate) use view::{TerminalViewConfig, terminal_view};

@@ -36,7 +36,15 @@ impl RovikApp {
             channel: None,
             session: None,
         });
-        self.active_tab = Some(self.tabs.len() - 1);
+        let new_index = self.tabs.len() - 1;
+        match &mut self.workspace_split {
+            None => {
+                self.active_tab = Some(new_index);
+            }
+            Some(split) => {
+                split.left_tab = Some(new_index);
+            }
+        }
         self.focus_terminal = false;
         self.spawn_connection(ctx, tab_id, target);
     }
@@ -138,6 +146,19 @@ impl RovikApp {
         let active = self.active_tab;
         let closed = self.tabs.remove(index);
         self.active_tab = next_active_after_close(active, index, len);
+        // Clear the closed tab from any split pane that references it.
+        if let Some(split) = &mut self.workspace_split {
+            if split.left_tab == Some(index) {
+                split.left_tab = None;
+            }
+            if split.right_tab == Some(index) {
+                split.right_tab = None;
+            }
+            // If both panes are empty, unsplit.
+            if split.left_tab.is_none() && split.right_tab.is_none() {
+                self.workspace_split = None;
+            }
+        }
         if let Some(channel) = &closed.channel {
             let _ = channel.close();
         }
