@@ -52,18 +52,23 @@ impl RovikApp {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(space::TWO, 0.0);
-                        // Drag-to-move for the borderless window: the whole
-                        // toolbar strip is a drag handle. Buttons registered
-                        // after it win hit-testing on their own areas, so the
-                        // drag area only catches empty-toolbar motion.
+                        // Drag-to-move and double-click-to-maximize for the
+                        // borderless window, matching a native OS title bar.
+                        // The whole toolbar strip is the handle; buttons
+                        // registered after it win hit-testing on their own
+                        // areas, so this only catches empty-toolbar motion.
                         let drag_rect = ui.available_rect_before_wrap();
                         let drag_response = ui.interact(
                             drag_rect,
                             egui::Id::new(ids::TOOLBAR_DRAG),
-                            egui::Sense::drag(),
+                            egui::Sense::click_and_drag(),
                         );
                         if drag_response.drag_started() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+                        if drag_response.double_clicked() {
+                            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                         }
                         drag_response.on_hover_cursor(CursorIcon::Move);
                         let (icon_rect, _) =

@@ -248,6 +248,12 @@ navigator (`Ctrl+B`), then the project widget with a `20px` project icon,
 secondary text with a chevron icon. Right side has a `28px` settings icon
 button that opens the settings window.
 
+On Windows and Linux the window is borderless (`with_decorations(false)`) and
+the toolbar acts as the native OS title bar: dragging an empty strip moves the
+window (`ViewportCommand::StartDrag`), double-clicking it maximizes/restores,
+and the right edge carries custom minimize/maximize/restore/close buttons.
+macOS keeps its native decorated titlebar, so those controls are hidden there.
+
 **Navigator island:** below the header, body padding is `8px`. The "Quick
 connect" label sits above a `28px` text input with `bg-base` fill, `6px`
 radius, `1px` border, and an accent focus ring. Its placeholder is
@@ -272,12 +278,14 @@ connect. There is no separator line between tabs. Closing the active tab uses
 
 **Workspace and pane header:** a `36px` header above the terminal shows a status
 dot, the target in `12px` Medium, and "SSH" in `11px` muted text. Right-side
-icon buttons toggle the vertical split (`Ctrl+D`) and copy the screen text.
-Copy uses `terminal.copy_text()` and `ctx.copy_text()`. When split, the vertical
-`1px` divider highlights in `border-focus` while dragged, and the secondary
-pane shows a centered icon and muted text only. The terminal viewport paints
-inside a `12px` padded rect. Grid size calculation subtracts that padding so
-the terminal columns and rows match the visible area.
+icon buttons toggle the split and copy the screen text. The workspace splits
+either vertically (left/right, `Ctrl+D`) or horizontally (top/bottom,
+`Ctrl+Shift+D`); clicking a tab while split fills the empty second pane first,
+then moves the first pane's tab. When split, the `1px` divider highlights in
+`border-focus` while dragged and can be resized along its axis; an empty pane
+shows a centered icon and muted text only. The terminal viewport paints inside a
+`12px` padded rect. Grid size calculation subtracts that padding so the terminal
+columns and rows match the visible area.
 
 **Inspector island:** sections use `11px` muted uppercase captions. `ACTIVE
 TAB` shows Status (colored dot plus label), Target, and Dimensions
@@ -339,10 +347,11 @@ queue, worker bridge, and SSH handshake behavior are unchanged.
    * `Cmd/Ctrl + B`: toggle the project navigator.
    * `Cmd/Ctrl + I`: toggle the context inspector.
    * `Cmd/Ctrl + W`: close the active tab.
-   * `Cmd/Ctrl + D`: toggle the vertical split.
+   * `Cmd/Ctrl + D`: toggle the vertical (left/right) split.
+   * `Cmd/Ctrl + Shift + D`: toggle the horizontal (top/bottom) split.
    * While the terminal is focused, keystrokes (including `Ctrl+W`) go to the
      remote shell. Enter submits quick connect and prompt inputs.
-   * Horizontal split and a fuzzy quick-open launcher are not implemented.
+   * A fuzzy quick-open launcher is not implemented.
 3. **Empty, loading, and status feedback:** the workspace empty state is a
    centered stack with `16px` gaps, a `24px` line icon, a `13px` semibold
    heading, `12px` secondary helper text, and one primary action. The inspector

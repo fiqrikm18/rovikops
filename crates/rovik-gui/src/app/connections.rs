@@ -146,13 +146,17 @@ impl RovikApp {
         let active = self.active_tab;
         let closed = self.tabs.remove(index);
         self.active_tab = next_active_after_close(active, index, len);
-        // Clear the closed tab from any split pane that references it.
+        // Keep split pane references valid: drop the pane that showed the
+        // closed tab and shift pane indices that pointed past it.
         if let Some(split) = &mut self.workspace_split {
-            if split.left_tab == Some(index) {
-                split.left_tab = None;
-            }
-            if split.right_tab == Some(index) {
-                split.right_tab = None;
+            for slot in [&mut split.left_tab, &mut split.right_tab] {
+                if let Some(i) = *slot {
+                    if i == index {
+                        *slot = None;
+                    } else if i > index {
+                        *slot = Some(i - 1);
+                    }
+                }
             }
             // If both panes are empty, unsplit.
             if split.left_tab.is_none() && split.right_tab.is_none() {

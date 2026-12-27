@@ -48,18 +48,31 @@ struct SplitConfig<'a> {
 }
 
 impl RovikApp {
-    pub(super) fn toggle_workspace_split(&mut self, _horizontal: bool) {
-        self.workspace_split = match &self.workspace_split {
-            None => Some(SplitState {
-                fraction: 0.5,
-                left_tab: self.active_tab,
-                right_tab: None,
-            }),
-            Some(split) => {
-                self.active_tab = split.left_tab;
-                None
+    pub(super) fn toggle_workspace_split(&mut self, horizontal: bool) {
+        let existing = self.workspace_split.take();
+        match existing {
+            None => {
+                self.workspace_split = Some(SplitState {
+                    horizontal,
+                    fraction: 0.5,
+                    left_tab: self.active_tab,
+                    right_tab: None,
+                });
             }
-        };
+            Some(split) if split.horizontal == horizontal => {
+                // Same orientation already split: collapse back to one pane.
+                self.active_tab = split.left_tab;
+            }
+            Some(split) => {
+                // Different orientation: re-orient, preserving both panes.
+                self.workspace_split = Some(SplitState {
+                    horizontal,
+                    fraction: split.fraction,
+                    left_tab: split.left_tab,
+                    right_tab: split.right_tab,
+                });
+            }
+        }
     }
 
     pub(super) fn show_central_panel(&mut self, ctx: &egui::Context) -> Option<SshSession> {
@@ -201,6 +214,8 @@ impl RovikApp {
                 if let Some(keep_index) = close_other_index {
                     let keep_id = self.tabs[keep_index].id;
                     self.tabs.retain(|tab| tab.id == keep_id);
+                    // Only one tab remains, so a split no longer makes sense.
+                    self.workspace_split = None;
                     self.active_tab = Some(0);
                     if self.tabs[0].status.is_connected() {
                         self.focus_terminal = true;
@@ -287,7 +302,10 @@ impl RovikApp {
                         });
 
                         if toggle_split {
-                            self.toggle_workspace_split(false);
+                            // Split button pressed: collapse back to a single
+                            // pane, keeping the first pane's tab active. Leave
+                            // workspace_split as None (taken above) to close.
+                            self.active_tab = split.left_tab;
                             if let Some(index) = split.left_tab {
                                 if let Some(tab) = self.tabs.get(index) {
                                     if tab.status.is_connected() {
@@ -295,9 +313,9 @@ impl RovikApp {
                                     }
                                 }
                             }
+                        } else {
+                            self.workspace_split = Some(split);
                         }
-
-                        self.workspace_split = Some(split);
                     }
                 }
             });
@@ -366,7 +384,14 @@ impl RovikApp {
                     .is_some_and(|tab| tab.status.is_connected());
             }
             Some(split) => {
-                split.left_tab = Some(index);
+                // Fill the empty second pane first so a split can show two
+                // different connections; once both are full, move the first
+                // pane's tab.
+                if split.right_tab.is_none() {
+                    split.right_tab = Some(index);
+                } else {
+                    split.left_tab = Some(index);
+                }
                 self.focus_terminal = self
                     .tabs
                     .get(index)
@@ -507,46 +532,91 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
     } = config;
 
     let mut session_to_close = None;
+    let horizontal = split.horizontal;
     let available = ui.available_rect_before_wrap();
     let divider = panel::DIVIDER_WIDTH;
-    let total = available.width();
-    let min_pane = (panel::WORKSPACE_MIN * 0.5).min((total - divider).max(0.0) * 0.5);
-    let max_left = (total - divider - min_pane).max(min_pane);
-    let mut left = if total > 0.0 {
-        (split.fraction * total).clamp(min_pane, max_left)
+    // Extent along the split axis (width for a vertical split, height for a
+    // horizontal split) and across it.
+    let total = if horizontal {
+        available.height()
+    } else {
+        available.width()
+    };
+    let cross = if horizontal {
+        available.width()
+    } else {
+        available.height()
+    };
+    let min_pane = if horizontal {
+        120.0_f32.min((total - divider).max(0.0) * 0.5)
+    } else {
+        (panel::WORKSPACE_MIN * 0.5).min((total - divider).max(0.0) * 0.5)
+    };
+    let max_first = (total - divider - min_pane).max(min_pane);
+    let mut first = if total > 0.0 {
+        (split.fraction * total).clamp(min_pane, max_first)
     } else {
         0.0
     };
-    let height = available.height();
 
-    let handle_rect = Rect::from_center_size(
-        Pos2::new(available.min.x + left + divider * 0.5, available.center().y),
-        Vec2::new(dim::SPLIT_HANDLE_WIDTH, height),
-    );
+    // Drag handle centered on the divider.
+    let handle_rect = if horizontal {
+        Rect::from_center_size(
+            Pos2::new(
+                available.center().x,
+                available.min.y + first + divider * 0.5,
+            ),
+            Vec2::new(cross, dim::SPLIT_HANDLE_WIDTH),
+        )
+    } else {
+        Rect::from_center_size(
+            Pos2::new(
+                available.min.x + first + divider * 0.5,
+                available.center().y,
+            ),
+            Vec2::new(dim::SPLIT_HANDLE_WIDTH, cross),
+        )
+    };
     let drag = ui
         .interact(
             handle_rect,
             egui::Id::new(ids::WORKSPACE_SPLITTER),
             egui::Sense::drag(),
         )
-        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        .on_hover_cursor(if horizontal {
+            CursorIcon::ResizeVertical
+        } else {
+            CursorIcon::ResizeHorizontal
+        });
     let mut new_fraction = split.fraction;
     if drag.dragged() && total > 0.0 {
+        let delta = if horizontal {
+            drag.drag_delta().y
+        } else {
+            drag.drag_delta().x
+        };
         let min_fraction = min_pane / total;
         let max_fraction = (1.0 - (min_pane + divider) / total).max(min_fraction);
-        new_fraction = ((left + drag.drag_delta().x) / total).clamp(min_fraction, max_fraction);
+        new_fraction = ((first + delta) / total).clamp(min_fraction, max_fraction);
     }
-    left = if total > 0.0 {
-        (new_fraction * total).clamp(min_pane, max_left)
+    first = if total > 0.0 {
+        (new_fraction * total).clamp(min_pane, max_first)
     } else {
         0.0
     };
-    let right = (total - left - divider).max(0.0);
+    let second = (total - first - divider).max(0.0);
 
-    let divider_rect = Rect::from_min_size(
-        Pos2::new(available.min.x + left, available.min.y),
-        Vec2::new(divider, height),
-    );
+    let divider_rect = if horizontal {
+        Rect::from_min_size(
+            Pos2::new(available.min.x, available.min.y + first),
+            Vec2::new(cross, divider),
+        )
+    } else {
+        Rect::from_min_size(
+            Pos2::new(available.min.x + first, available.min.y),
+            Vec2::new(divider, cross),
+        )
+    };
     let divider_color = if drag.dragged() {
         palette.border_focus_color()
     } else {
@@ -554,10 +624,36 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
     };
     ui.painter().rect_filled(divider_rect, 0.0, divider_color);
 
-    let left_rect = Rect::from_min_size(available.min, Vec2::new(left, height));
-    let mut left_child = ui.new_child(
+    let first_rect = if horizontal {
+        Rect::from_min_size(available.min, Vec2::new(cross, first))
+    } else {
+        Rect::from_min_size(available.min, Vec2::new(first, cross))
+    };
+    let second_rect = if horizontal {
+        Rect::from_min_size(
+            Pos2::new(available.min.x, available.min.y + first + divider),
+            Vec2::new(cross, second),
+        )
+    } else {
+        Rect::from_min_size(
+            Pos2::new(available.min.x + first + divider, available.min.y),
+            Vec2::new(second, cross),
+        )
+    };
+    let first_hint = if horizontal {
+        "No tab in top pane"
+    } else {
+        "No tab in left pane"
+    };
+    let second_hint = if horizontal {
+        "No tab in bottom pane"
+    } else {
+        "No tab in right pane"
+    };
+
+    let mut first_child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(left_rect)
+            .max_rect(first_rect)
             .layout(Layout::top_down(Align::Center)),
     );
     if let Some(index) = split.left_tab.filter(|&index| index < tabs.len()) {
@@ -565,7 +661,7 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
         let status_color = tab.status.color(palette);
         let target = tab.target.clone();
         show_pane_header(
-            &mut left_child,
+            &mut first_child,
             index,
             &status_color,
             &target,
@@ -574,7 +670,7 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
             toggle_split,
         );
         let (session, tf) = render_pane_content(PaneConfig {
-            ui: &mut left_child,
+            ui: &mut first_child,
             ctx,
             tab,
             palette,
@@ -590,16 +686,12 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
             session_to_close = session;
         }
     } else {
-        show_empty_pane(&mut left_child, palette, "No tab in left pane");
+        show_empty_pane(&mut first_child, palette, first_hint);
     }
 
-    let right_rect = Rect::from_min_size(
-        Pos2::new(available.min.x + left + divider, available.min.y),
-        Vec2::new(right, height),
-    );
-    let mut right_child = ui.new_child(
+    let mut second_child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(right_rect)
+            .max_rect(second_rect)
             .layout(Layout::top_down(Align::Center)),
     );
     if let Some(index) = split.right_tab.filter(|&index| index < tabs.len()) {
@@ -607,7 +699,7 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
         let status_color = tab.status.color(palette);
         let target = tab.target.clone();
         show_pane_header(
-            &mut right_child,
+            &mut second_child,
             index,
             &status_color,
             &target,
@@ -616,7 +708,7 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
             toggle_split,
         );
         let (session, tf) = render_pane_content(PaneConfig {
-            ui: &mut right_child,
+            ui: &mut second_child,
             ctx,
             tab,
             palette,
@@ -632,7 +724,7 @@ fn show_split_panes(config: SplitConfig<'_>) -> Option<SshSession> {
             session_to_close = session;
         }
     } else {
-        show_empty_pane(&mut right_child, palette, "No tab in right pane");
+        show_empty_pane(&mut second_child, palette, second_hint);
     }
 
     split.fraction = new_fraction;
