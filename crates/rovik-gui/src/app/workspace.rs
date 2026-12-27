@@ -42,12 +42,15 @@ impl RovikApp {
         let cursor_blink = self.settings.cursor_blink;
 
         egui::CentralPanel::default()
-            .frame(
-                Frame::NONE
-                    .fill(palette.surface_color())
-                    .corner_radius(dim::WINDOW_RADIUS),
-            )
+            .frame(Frame::NONE)
             .show(ctx, |ui| {
+                // Paint a rounded background covering the full viewport so
+                // rounded window corners don't show black where egui clears
+                // the viewport to the default color.
+                let rect = ui.available_rect_before_wrap();
+                ui.painter()
+                    .rect_filled(rect, dim::WINDOW_RADIUS, palette.surface_color());
+
                 // Resize borders for the borderless window: thin strips on the
                 // right, bottom, and bottom-right corner. Registered before
                 // content so they only catch edge motion where nothing else is
