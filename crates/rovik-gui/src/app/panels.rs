@@ -63,7 +63,13 @@ impl RovikApp {
                         drag_response.on_hover_cursor(CursorIcon::Move);
                         let (icon_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(dim::ICON_MEDIUM), Sense::hover());
-                        paint_icon(ui, icon_rect, Icon::Project, palette.text_secondary_color());
+                        paint_icon(
+                            ui,
+                            icon_rect,
+                            Icon::Project,
+                            palette.text_secondary_color(),
+                            None,
+                        );
                         ui.label(
                             RichText::new("Rovik")
                                 .font(font_semibold(text::SECTION_TITLE))
@@ -86,6 +92,7 @@ impl RovikApp {
                             chevron_rect,
                             Icon::ChevronDown,
                             palette.text_muted_color(),
+                            None,
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if !cfg!(target_os = "macos") {
@@ -219,6 +226,7 @@ impl RovikApp {
                         Rect::from_center_size(tile_rect.center(), Vec2::splat(dim::ICON_MEDIUM)),
                         Icon::Project,
                         palette.text_secondary_color(),
+                        None,
                     );
                     tile_response.on_hover_text("Default project");
                     ui.add_space(space::TWO);
@@ -493,7 +501,13 @@ impl RovikApp {
                                     Vec2::splat(dim::ICON_SMALL),
                                     Sense::hover(),
                                 );
-                                paint_icon(ui, icon_rect, Icon::Host, palette.text_muted_color());
+                                paint_icon(
+                                    ui,
+                                    icon_rect,
+                                    Icon::Host,
+                                    palette.text_muted_color(),
+                                    None,
+                                );
                                 ui.label(
                                     RichText::new("No active tunnels")
                                         .size(text::BODY)

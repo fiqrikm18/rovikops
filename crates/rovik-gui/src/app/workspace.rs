@@ -401,9 +401,21 @@ fn show_connecting(ui: &mut Ui, target: &str, palette: &Palette) {
         return;
     }
 
+    // Subtle pulse on the connecting label so the state feels alive.
+    let ctx = ui.ctx();
+    let time = ctx.input(|i| i.time as f32);
+    let pulse = (time * 3.0).sin() * 0.15 + 0.85; // oscillates ~0.70..1.00
+    ctx.request_repaint(); // keep the spinner and pulse animating
+
     let spinner_size = dim::ICON_MEDIUM;
     let label = format!("Connecting to {target}…");
-    let color = palette.text_secondary_color();
+    let base_color = palette.text_secondary_color();
+    let color = egui::Color32::from_rgba_unmultiplied(
+        base_color.r(),
+        base_color.g(),
+        base_color.b(),
+        (base_color.a() as f32 * pulse) as u8,
+    );
     let galley = ui.painter().layout_no_wrap(
         label,
         FontId::new(text::BODY, FontFamily::Proportional),
@@ -439,7 +451,7 @@ fn show_secondary_pane(ui: &mut Ui, palette: &Palette) {
         let top = ((ui.available_height() - total) * 0.5).max(0.0);
         ui.add_space(top);
         let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(dim::ICON_LARGE), Sense::hover());
-        paint_icon(ui, icon_rect, Icon::Split, palette.text_muted_color());
+        paint_icon(ui, icon_rect, Icon::Split, palette.text_muted_color(), None);
         ui.add_space(space::FOUR);
         ui.label(
             RichText::new("Secondary pane")
