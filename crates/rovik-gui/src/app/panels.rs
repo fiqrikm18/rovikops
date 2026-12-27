@@ -39,7 +39,12 @@ impl RovikApp {
             .frame(
                 Frame::NONE
                     .fill(palette.surface_color())
-                    .inner_margin(margin_xy(space::THREE, 0.0)),
+                    .inner_margin(margin_xy(space::THREE, 0.0))
+                    .corner_radius(egui::CornerRadius {
+                        nw: dim::WINDOW_RADIUS as u8,
+                        ne: dim::WINDOW_RADIUS as u8,
+                        ..Default::default()
+                    }),
             )
             .show(ctx, |ui| {
                 ui.allocate_ui_with_layout(
@@ -204,7 +209,15 @@ impl RovikApp {
             .resizable(false)
             .default_width(panel::RAIL_WIDTH)
             .width_range(panel::RAIL_WIDTH..=panel::RAIL_WIDTH)
-            .frame(Frame::NONE.fill(palette.surface_color()))
+            .frame(
+                Frame::NONE
+                    .fill(palette.surface_color())
+                    .corner_radius(egui::CornerRadius {
+                        nw: dim::WINDOW_RADIUS as u8,
+                        sw: dim::WINDOW_RADIUS as u8,
+                        ..Default::default()
+                    }),
+            )
             .show(ctx, |ui| {
                 ui.with_layout(Layout::top_down(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
