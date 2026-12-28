@@ -679,6 +679,53 @@ fn connection_type_dialog_body(
     action
 }
 
+/// Render the delete-connection confirmation dialog and report the user's choice.
+pub(crate) fn render_connection_delete_dialog(
+    ctx: &egui::Context,
+    palette: &Palette,
+    dialog: &mut ConnectionDeleteDialogState,
+) -> Option<ConnectionDeleteDialogOutcome> {
+    let mut outcome = None;
+    let modal = egui::Modal::new(Id::new(ids::CONNECTION_DELETE_DIALOG))
+        .frame(modal_frame(palette))
+        .show(ctx, |ui| {
+            ui.set_min_width(dim::DIALOG_MIN_WIDTH);
+            ui.set_max_width(dim::DIALOG_MAX_WIDTH);
+            outcome = connection_delete_dialog_body(ui, palette, dialog);
+        });
+    if modal.should_close() {
+        return Some(ConnectionDeleteDialogOutcome::Cancel);
+    }
+    outcome
+}
+
+fn connection_delete_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut ConnectionDeleteDialogState,
+) -> Option<ConnectionDeleteDialogOutcome> {
+    dialog_title(ui, "Delete connection", palette.alert_color());
+    ui.add_space(space::TWO);
+    dialog_body(
+        ui,
+        palette,
+        &format!("Delete saved connection \"{}\"?", dialog.connection_name),
+    );
+    ui.add_space(space::ONE);
+    dialog_body(ui, palette, "This action cannot be undone.");
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if button(ui, "Delete", ButtonKind::Danger, palette, true).clicked() {
+            action = Some(ConnectionDeleteDialogOutcome::Delete(dialog.connection_id));
+        }
+        if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
+            action = Some(ConnectionDeleteDialogOutcome::Cancel);
+        }
+    });
+    action
+}
+
 /// Render the select-project dialog shown at startup.
 pub(crate) fn render_select_project_dialog(
     ctx: &egui::Context,
@@ -806,9 +853,24 @@ pub(crate) struct NavigatorState {
     pub(crate) connection_type_dialog: Option<ConnectionTypeDialogState>,
     /// Modal select-project dialog shown at startup.
     pub(crate) select_project_dialog: Option<SelectProjectDialogState>,
+    /// Modal delete-connection confirmation dialog.
+    pub(crate) connection_delete_dialog: Option<ConnectionDeleteDialogState>,
     pub(crate) confirm_delete_project: Option<u64>,
-    pub(crate) confirm_delete_connection: Option<u64>,
     pub(crate) error: Option<String>,
+}
+
+/// State for the delete-connection confirmation dialog.
+pub(crate) struct ConnectionDeleteDialogState {
+    pub(crate) connection_id: u64,
+    pub(crate) connection_name: String,
+}
+
+/// Outcome of the delete-connection dialog.
+pub(crate) enum ConnectionDeleteDialogOutcome {
+    /// Delete the connection.
+    Delete(u64),
+    /// Cancel the deletion.
+    Cancel,
 }
 
 pub(crate) struct HostsPanel<'a> {
@@ -968,8 +1030,8 @@ fn show_project_section(
             state.project_dialog = Some(ProjectDialogState::create());
             state.project_form = None;
             state.connection_dialog = None;
+            state.connection_delete_dialog = None;
             state.confirm_delete_project = None;
-            state.confirm_delete_connection = None;
             state.error = None;
         }
         if let Some(project) = inventory.active_project() {
@@ -1204,47 +1266,25 @@ fn show_connections_section(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let can_add = inventory.active_project_id().is_some()
                 && state.connection_dialog.is_none()
-                && state.connection_type_dialog.is_none();
+                && state.connection_type_dialog.is_none()
+                && state.connection_delete_dialog.is_none();
             if compact_icon_button_enabled(ui, Icon::Plus, "New connection", palette, can_add)
                 .clicked()
             {
                 let dialog = ConnectionTypeDialogState::create();
                 state.connection_type_dialog = Some(dialog);
-                state.confirm_delete_connection = None;
+                state.connection_delete_dialog = None;
                 state.error = None;
             }
         });
     });
-
-    if let Some(id) = state.confirm_delete_connection {
-        if let Some(connection) = inventory.connection(id) {
-            let prompt = format!("Delete saved connection \"{}\"?", connection.name);
-            ui.add_space(space::ONE);
-            ui.label(
-                RichText::new(prompt)
-                    .size(text::META)
-                    .color(palette.text_secondary_color()),
-            );
-            ui.add_space(space::ONE);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if button(ui, "Delete", ButtonKind::Danger, palette, true).clicked() {
-                    *action = Some(HostsAction::DeleteConnection(id));
-                }
-                if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
-                    state.confirm_delete_connection = None;
-                }
-            });
-        } else {
-            state.confirm_delete_connection = None;
-        }
-    }
 
     if let Some(project_id) = inventory.active_project_id() {
         let connections = inventory.connections_for(project_id);
         if connections.is_empty()
             && state.connection_dialog.is_none()
             && state.connection_type_dialog.is_none()
-            && state.confirm_delete_connection.is_none()
+            && state.connection_delete_dialog.is_none()
         {
             ui.add_space(space::ONE);
             muted_note(ui, palette, "No saved connections in this project.");
@@ -1280,11 +1320,14 @@ fn show_connections_section(
                     }
                     ConnectionRowAction::Edit => {
                         state.connection_dialog = Some(ConnectionDialogState::edit(connection));
-                        state.confirm_delete_connection = None;
+                        state.connection_delete_dialog = None;
                         state.error = None;
                     }
                     ConnectionRowAction::Delete => {
-                        state.confirm_delete_connection = Some(connection.id);
+                        state.connection_delete_dialog = Some(ConnectionDeleteDialogState {
+                            connection_id: connection.id,
+                            connection_name: connection.name.clone(),
+                        });
                         state.connection_dialog = None;
                     }
                     ConnectionRowAction::None => {}

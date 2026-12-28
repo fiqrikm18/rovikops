@@ -8,9 +8,10 @@ use eframe::egui::{
 use crate::auth::ResolvedAuth;
 use crate::design::{dim, margin_all, margin_xy, panel, space, text};
 use crate::hosts::{
-    ConnectionDialogOutcome, ConnectionDialogState, ConnectionType, ConnectionTypeDialogOutcome,
-    HostsAction, HostsPanel, ProjectDialogOutcome, render_connection_dialog,
-    render_connection_type_dialog, render_project_dialog,
+    ConnectionDeleteDialogOutcome, ConnectionDialogOutcome, ConnectionDialogState, ConnectionType,
+    ConnectionTypeDialogOutcome, HostsAction, HostsPanel, ProjectDialogOutcome,
+    render_connection_delete_dialog, render_connection_dialog, render_connection_type_dialog,
+    render_project_dialog,
 };
 use crate::icons::{Icon, paint_icon};
 use crate::ids;
@@ -476,7 +477,7 @@ impl RovikApp {
             DeleteConnection(id) => match self.inventory.delete_connection(id) {
                 Ok(_) => {
                     self.navigator.error = None;
-                    self.navigator.confirm_delete_connection = None;
+                    self.navigator.connection_delete_dialog = None;
                     if self
                         .navigator
                         .connection_dialog
@@ -492,13 +493,13 @@ impl RovikApp {
         }
     }
 
-    /// Close the inline rename form and both creation dialogs.
+    /// Close the inline rename form and all creation/delete dialogs.
     fn clear_navigator_forms(&mut self) {
         self.navigator.project_form = None;
         self.navigator.project_dialog = None;
         self.navigator.connection_dialog = None;
+        self.navigator.connection_delete_dialog = None;
         self.navigator.confirm_delete_project = None;
-        self.navigator.confirm_delete_connection = None;
     }
 
     /// Render the DataGrip-style creation dialogs and apply their results.
@@ -546,6 +547,18 @@ impl RovikApp {
                     None => HostsAction::CreateConnection(draft),
                 };
                 self.handle_hosts_action(ctx, action);
+            }
+        }
+
+        // Delete-connection confirmation dialog.
+        let mut outcome = None;
+        if let Some(dialog) = self.navigator.connection_delete_dialog.as_mut() {
+            outcome = render_connection_delete_dialog(ctx, &palette, dialog);
+        }
+        if let Some(outcome) = outcome {
+            self.navigator.connection_delete_dialog = None;
+            if let ConnectionDeleteDialogOutcome::Delete(id) = outcome {
+                self.handle_hosts_action(ctx, HostsAction::DeleteConnection(id));
             }
         }
 

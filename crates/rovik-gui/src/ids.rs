@@ -27,6 +27,8 @@ pub(crate) const PROMPT_DIALOG: &str = "rovik_prompt_dialog";
 pub(crate) const STORE_UNLOCK_DIALOG: &str = "rovik_store_unlock_dialog";
 /// New/edit connection modal id.
 pub(crate) const CONNECTION_DIALOG: &str = "rovik_connection_dialog";
+/// Delete connection confirmation modal id.
+pub(crate) const CONNECTION_DELETE_DIALOG: &str = "rovik_connection_delete_dialog";
 /// New project modal id.
 pub(crate) const PROJECT_DIALOG: &str = "rovik_project_dialog";
 /// Theme preset selector id.
