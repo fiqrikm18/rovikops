@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Id, Key, Layout,
     Pos2, Rect, RichText, ScrollArea, Sense, Vec2, WidgetInfo, WidgetType,
 };
-use rovik_store::{Connection, Inventory};
+use rovik_store::{AuthMode, Connection, ConnectionAuth, ConnectionDraft, Inventory};
 
 use crate::auth::mode_label;
 use crate::design::{dim, margin_all, space, text};
@@ -17,13 +17,15 @@ use crate::ids;
 use crate::theme::{Palette, font_semibold};
 use crate::widgets::{
     ButtonKind, IconButton, button, modal_frame, paint_dot, paint_focus_ring, section_caption,
-    text_input_password, tool_window_header,
+    text_input, text_input_password, tool_window_header,
 };
 
 /// Action requested by an interaction in the project navigator.
 pub(crate) enum HostsAction {
     /// Connect using a saved connection record.
     ConnectSaved(u64),
+    /// Create a new connection.
+    CreateConnection(ConnectionDraft),
     /// Hide the navigator panel.
     Hide,
     /// Open the inventory master-password unlock/setup dialog.
@@ -58,9 +60,89 @@ pub(crate) enum SelectProjectDialogOutcome {
     Cancel,
 }
 
+/// State for creating or editing a saved connection.
+#[derive(Default)]
+pub(crate) struct ConnectionDialogState {
+    pub(crate) editing: Option<u64>,
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) port: String,
+    pub(crate) user: String,
+    pub(crate) auth: AuthMode,
+    pub(crate) key_path: String,
+    pub(crate) cert_path: String,
+    #[allow(dead_code)]
+    pub(crate) error: Option<String>,
+    pub(crate) focus_requested: bool,
+}
+
+impl ConnectionDialogState {
+    pub(crate) fn create() -> Self {
+        Self {
+            editing: None,
+            name: String::new(),
+            host: String::new(),
+            port: String::new(),
+            user: String::new(),
+            auth: AuthMode::Auto,
+            key_path: String::new(),
+            cert_path: String::new(),
+            error: None,
+            focus_requested: false,
+        }
+    }
+
+    pub(crate) fn draft(&self) -> ConnectionDraft {
+        ConnectionDraft {
+            name: self.name.trim().to_owned(),
+            target: compose_target(&self.user, &self.host, &self.port),
+            auth: ConnectionAuth {
+                mode: self.auth,
+                key_path: if self.key_path.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.key_path.trim().to_owned())
+                },
+                openssh_cert_path: if self.cert_path.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.cert_path.trim().to_owned())
+                },
+            },
+        }
+    }
+}
+
+/// Outcome of the connection dialog.
+pub(crate) enum ConnectionDialogOutcome {
+    /// Save with this draft.
+    Save(ConnectionDraft),
+    /// Dismiss without saving.
+    Cancel,
+}
+
+/// Compose `user@host:port`, omitting blank parts so SSH config defaults apply.
+fn compose_target(user: &str, host: &str, port: &str) -> String {
+    let user = user.trim();
+    let host = host.trim();
+    let port = port.trim();
+    let mut target = String::new();
+    if !user.is_empty() {
+        target.push_str(user);
+        target.push('@');
+    }
+    target.push_str(host);
+    if !port.is_empty() {
+        target.push(':');
+        target.push_str(port);
+    }
+    target
+}
+
 /// Navigator UI state owned by the app across frames.
 #[derive(Default)]
 pub(crate) struct NavigatorState {
+    pub(crate) connection_dialog: Option<ConnectionDialogState>,
     pub(crate) select_project_dialog: Option<SelectProjectDialogState>,
     pub(crate) error: Option<String>,
 }
@@ -133,7 +215,7 @@ impl HostsPanel<'_> {
 #[allow(clippy::too_many_arguments)]
 fn show_connections_section(
     ui: &mut egui::Ui,
-    _state: &mut NavigatorState,
+    state: &mut NavigatorState,
     inventory: &Inventory,
     palette: &Palette,
     locked: bool,
@@ -161,11 +243,15 @@ fn show_connections_section(
     ui.horizontal(|ui| {
         section_caption(ui, "Connections", palette);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            IconButton::new(Icon::Plus, palette)
+            if IconButton::new(Icon::Plus, palette)
                 .size(dim::COMPACT_BUTTON_HEIGHT)
                 .icon_size(dim::ICON_SMALL)
                 .tooltip("Add connection")
-                .show(ui);
+                .show(ui)
+                .clicked()
+            {
+                state.connection_dialog = Some(ConnectionDialogState::create());
+            }
         });
     });
     ui.add_space(space::ONE);
@@ -211,6 +297,29 @@ fn show_connections_section(
         ui.add_space(space::ONE);
         muted_note(ui, palette, "Create a project to save connections.");
     }
+
+    // Render connection dialog if open
+    if let Some(dialog) = state.connection_dialog.as_mut() {
+        if let Some(outcome) = render_connection_dialog(ui, palette, dialog) {
+            match outcome {
+                ConnectionDialogOutcome::Save(draft) => {
+                    *action = Some(HostsAction::CreateConnection(draft));
+                    state.connection_dialog = None;
+                }
+                ConnectionDialogOutcome::Cancel => {
+                    state.connection_dialog = None;
+                }
+            }
+        }
+    }
+}
+
+fn field_label(ui: &mut egui::Ui, label: &str, palette: &Palette) {
+    ui.label(
+        RichText::new(label)
+            .size(text::META)
+            .color(palette.text_secondary_color()),
+    );
 }
 
 fn muted_note(ui: &mut egui::Ui, palette: &Palette, note: &str) {
@@ -283,6 +392,148 @@ fn saved_connection_row(
         response.has_focus()
             && ui.input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Space))
     }
+}
+
+/// Render the create/edit connection dialog and report the user's action.
+pub(crate) fn render_connection_dialog(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut ConnectionDialogState,
+) -> Option<ConnectionDialogOutcome> {
+    let mut outcome = None;
+    let ctx = ui.ctx();
+    egui::Modal::new(Id::new(ids::PROJECT_DIALOG))
+        .frame(modal_frame(palette))
+        .show(ctx, |ui| {
+            ui.set_min_width(dim::DIALOG_MIN_WIDTH);
+            ui.set_max_width(dim::DIALOG_MAX_WIDTH);
+            outcome = connection_dialog_body(ui, palette, dialog);
+        });
+    outcome
+}
+
+fn connection_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut ConnectionDialogState,
+) -> Option<ConnectionDialogOutcome> {
+    dialog_title(
+        ui,
+        if dialog.editing.is_some() {
+            "Edit connection"
+        } else {
+            "New connection"
+        },
+        palette.text_color(),
+    );
+    ui.add_space(space::TWO);
+    field_label(ui, "Name", palette);
+    let name_response = text_input(
+        ui,
+        &mut dialog.name,
+        "web-01",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Host", palette);
+    let _host_response = text_input(
+        ui,
+        &mut dialog.host,
+        "example.com",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "User", palette);
+    let _user_response = text_input(
+        ui,
+        &mut dialog.user,
+        "optional",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Port", palette);
+    let _port_response = text_input(
+        ui,
+        &mut dialog.port,
+        "optional",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Authentication", palette);
+    let mut auth = dialog.auth;
+    egui::ComboBox::from_id_salt(ids::AUTH_METHOD_COMBO)
+        .selected_text(mode_label(auth))
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            for option in AuthMode::ALL {
+                ui.selectable_value(&mut auth, option, mode_label(option));
+            }
+        });
+    dialog.auth = auth;
+    ui.add_space(space::ONE);
+    match dialog.auth {
+        AuthMode::Auto => {
+            muted_note(
+                ui,
+                palette,
+                "Tries keys, then password and keyboard-interactive prompts.",
+            );
+        }
+        AuthMode::PublicKey => {
+            field_label(ui, "Private key path", palette);
+            text_input(
+                ui,
+                &mut dialog.key_path,
+                "agent / config / default keys",
+                ui.available_width(),
+                palette,
+            );
+            ui.add_space(space::ONE);
+            field_label(ui, "Certificate path (optional)", palette);
+            text_input(
+                ui,
+                &mut dialog.cert_path,
+                "id_ed25519-cert.pub",
+                ui.available_width(),
+                palette,
+            );
+        }
+        AuthMode::Password => {
+            muted_note(
+                ui,
+                palette,
+                "Password is requested when connecting; it is never saved.",
+            );
+        }
+        AuthMode::KeyboardInteractive => {
+            muted_note(
+                ui,
+                palette,
+                "Server prompts open in a dialog while connecting.",
+            );
+        }
+    }
+    if !dialog.focus_requested {
+        name_response.request_focus();
+        dialog.focus_requested = true;
+    }
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let save_clicked = button(ui, "Save", ButtonKind::Primary, palette, true).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if save_clicked {
+            action = Some(ConnectionDialogOutcome::Save(dialog.draft()));
+        }
+        if cancel_clicked {
+            action = Some(ConnectionDialogOutcome::Cancel);
+        }
+    });
+    action
 }
 
 /// Render the select-project dialog shown at startup.

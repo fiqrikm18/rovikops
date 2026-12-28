@@ -374,7 +374,7 @@ impl RovikApp {
     }
 
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
-        use HostsAction::{ConnectSaved, Hide, UnlockInventory};
+        use HostsAction::{ConnectSaved, CreateConnection, Hide, UnlockInventory};
         match action {
             UnlockInventory => {
                 self.store_dialog_open = true;
@@ -390,6 +390,20 @@ impl RovikApp {
                         self.connect_tab(ctx, connection.target, auth);
                     }
                     Err(error) => self.navigator.error = Some(error),
+                }
+            }
+            CreateConnection(draft) => {
+                let Some(project_id) = self.inventory.active_project_id() else {
+                    self.navigator.error =
+                        Some(String::from("Create a project before saving connections."));
+                    return;
+                };
+                match self.inventory.create_connection(project_id, draft) {
+                    Ok(_) => {
+                        self.navigator.error = None;
+                        self.persist_inventory();
+                    }
+                    Err(error) => self.navigator.error = Some(error.to_string()),
                 }
             }
             Hide => self.show_navigator = false,

@@ -45,6 +45,8 @@ pub(crate) const TAB_CLOSE_SUFFIX: &str = "close";
 pub(crate) const NAVIGATOR_SCROLL: &str = "rovik_navigator_scroll";
 /// Project selector combo id.
 pub(crate) const PROJECT_SELECTOR: &str = "rovik_project_selector";
+/// Authentication method combo id.
+pub(crate) const AUTH_METHOD_COMBO: &str = "rovik_auth_method";
 /// Settings content scroll area id.
 pub(crate) const SETTINGS_SCROLL: &str = "rovik_settings_scroll";
 
@@ -74,6 +76,7 @@ mod tests {
             NAVIGATOR_SCROLL,
             PROJECT_SELECTOR,
             PROJECT_DIALOG,
+            AUTH_METHOD_COMBO,
             SETTINGS_SCROLL,
             RESIZE_EDGE,
         ];
