@@ -17,8 +17,8 @@ use crate::icons::Icon;
 use crate::ids;
 use crate::theme::{Palette, font_semibold};
 use crate::widgets::{
-    ButtonKind, IconButton, button, button_size, modal_frame, paint_dot, paint_focus_ring,
-    section_caption, text_input, text_input_password, tool_window_header,
+    ButtonKind, IconButton, button, modal_frame, paint_dot, paint_focus_ring, section_caption,
+    text_input, text_input_password, tool_window_header,
 };
 
 /// Action requested by an interaction in the project navigator.
@@ -33,8 +33,6 @@ pub(crate) enum HostsAction {
     Hide,
     /// Open the inventory master-password unlock/setup dialog.
     UnlockInventory,
-    /// Switch the active project.
-    SelectProject(u64),
     /// Create a project with this name and optional password.
     CreateProject {
         name: String,
@@ -797,7 +795,6 @@ fn dialog_title(ui: &mut egui::Ui, title: &str, color: Color32) {
 /// Navigator UI state owned by the app across frames.
 #[derive(Default)]
 pub(crate) struct NavigatorState {
-    pub(crate) quick_connect: String,
     pub(crate) auth: AuthDraft,
     /// Inline rename form; project creation uses [`Self::project_dialog`].
     pub(crate) project_form: Option<ProjectForm>,
@@ -826,7 +823,6 @@ pub(crate) struct HostsPanel<'a> {
     pub(crate) pending_targets: &'a [String],
     pub(crate) active_targets: &'a [String],
     pub(crate) selected_target: Option<&'a str>,
-    pub(crate) focus_quick_connect: bool,
     pub(crate) palette: &'a Palette,
 }
 
@@ -842,7 +838,6 @@ impl HostsPanel<'_> {
             pending_targets,
             active_targets,
             selected_target,
-            focus_quick_connect,
             palette,
         } = self;
         let mut action = None;
@@ -889,7 +884,6 @@ impl HostsPanel<'_> {
                             locked,
                             &mut action,
                         );
-                        show_quick_connect(ui, state, palette, focus_quick_connect, &mut action);
                         show_authentication_section(ui, &mut state.auth, palette);
                         show_connections_section(
                             ui,
@@ -967,25 +961,6 @@ fn show_project_section(
         ui.add_space(space::ONE);
     }
 
-    let active_project_id = inventory.active_project_id();
-    let active_name = inventory
-        .active_project()
-        .map(|project| project.name.as_str())
-        .unwrap_or("No project");
-    egui::ComboBox::from_id_salt(ids::PROJECT_SELECTOR)
-        .selected_text(active_name)
-        .width(ui.available_width())
-        .show_ui(ui, |ui| {
-            for project in inventory.projects() {
-                if ui
-                    .selectable_label(active_project_id == Some(project.id), &project.name)
-                    .clicked()
-                {
-                    *action = Some(HostsAction::SelectProject(project.id));
-                    ui.close();
-                }
-            }
-        });
     ui.add_space(space::ONE);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(space::ONE, 0.0);
@@ -1121,61 +1096,6 @@ fn show_project_section(
         separator_rect.center().y,
         egui::Stroke::new(dim::HAIRLINE, palette.border_color()),
     );
-}
-
-fn show_quick_connect(
-    ui: &mut egui::Ui,
-    state: &mut NavigatorState,
-    palette: &Palette,
-    focus_quick_connect: bool,
-    action: &mut Option<HostsAction>,
-) {
-    let auth_valid = state.auth.resolve().is_ok();
-    ui.add_space(space::TWO);
-    ui.label(
-        RichText::new("Quick connect")
-            .size(text::BODY)
-            .color(palette.text_secondary_color()),
-    );
-    ui.add_space(space::ONE);
-    let connect_size = button_size(ui, "Connect");
-    let input_width =
-        (ui.available_width() - connect_size.x - space::TWO).max(dim::BUTTON_HEIGHT * 2.0);
-    let mut submit = false;
-    ui.horizontal(|ui| {
-        let response = text_input(
-            ui,
-            &mut state.quick_connect,
-            "user@host[:port]",
-            input_width,
-            palette,
-        );
-        if focus_quick_connect {
-            response.request_focus();
-        }
-        if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-            submit = true;
-        }
-        let target = state.quick_connect.trim().to_owned();
-        if button(
-            ui,
-            "Connect",
-            ButtonKind::Primary,
-            palette,
-            !target.is_empty() && auth_valid,
-        )
-        .clicked()
-        {
-            submit = true;
-        }
-    });
-    if submit {
-        let target = state.quick_connect.trim().to_owned();
-        if !target.is_empty() && auth_valid {
-            state.quick_connect.clear();
-            *action = Some(HostsAction::Connect(target));
-        }
-    }
 }
 
 fn show_authentication_section(ui: &mut egui::Ui, auth: &mut AuthDraft, palette: &Palette) {

@@ -60,7 +60,6 @@ pub(crate) struct RovikApp {
     /// Whether the select-project dialog is currently on screen.
     show_select_project_dialog: bool,
     store_error: Option<String>,
-    focus_quick_connect: bool,
     tabs: Vec<Tab>,
     active_tab: Option<usize>,
     next_tab_id: u64,
@@ -119,7 +118,6 @@ impl RovikApp {
             store_dialog_open: false,
             show_select_project_dialog: false,
             store_error: None,
-            focus_quick_connect: false,
             tabs: Vec::new(),
             active_tab: None,
             next_tab_id: 1,

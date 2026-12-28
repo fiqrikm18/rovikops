@@ -295,14 +295,13 @@ impl RovikApp {
                                             ui.separator();
                                             if menu_item(ui, "New tab") {
                                                 self.show_navigator = true;
-                                                self.focus_quick_connect = true;
                                                 ui.close();
                                             }
                                         });
                                     });
                                 }
                                 if IconButton::new(Icon::Plus, &palette)
-                                    .tooltip("New tab — focus quick connect")
+                                    .tooltip("New tab")
                                     .show(ui)
                                     .clicked()
                                 {
@@ -340,7 +339,6 @@ impl RovikApp {
                 }
                 if new_tab_clicked {
                     self.show_navigator = true;
-                    self.focus_quick_connect = true;
                 }
 
                 // ---- Pane tree ----
@@ -357,13 +355,12 @@ impl RovikApp {
                         EmptyState::new(
                             Icon::Terminal,
                             "No open terminal tabs",
-                            "Pick a host or use quick connect.",
+                            "Pick a host from saved connections.",
                         )
                         .action("Quick connect"),
                     );
                     if clicked {
                         self.show_navigator = true;
-                        self.focus_quick_connect = true;
                         ctx.request_repaint();
                     }
                 } else {
@@ -441,7 +438,6 @@ impl RovikApp {
             window.show(ctx, |ui| {
                 if menu_item(ui, "New tab") {
                     self.show_navigator = true;
-                    self.focus_quick_connect = true;
                     close_after = true;
                 }
                 if menu_item(ui, "Split right") {

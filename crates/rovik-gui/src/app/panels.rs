@@ -37,11 +37,6 @@ struct InspectorInfo {
 impl RovikApp {
     pub(super) fn show_toolbar(&mut self, ctx: &egui::Context) {
         let palette = self.settings.palette.clone();
-        let active_project_name = self
-            .inventory
-            .active_project()
-            .map(|project| project.name.clone())
-            .unwrap_or_else(|| String::from("No project"));
         let _nav_selected = self.show_navigator;
         let toggle_nav = false;
         egui::TopBottomPanel::top(ids::TOOLBAR)
@@ -95,20 +90,43 @@ impl RovikApp {
                                 .size(text::BODY)
                                 .color(palette.text_muted_color()),
                         );
-                        ui.label(
-                            RichText::new(active_project_name.as_str())
-                                .size(text::BODY)
-                                .color(palette.text_secondary_color()),
-                        );
-                        let (chevron_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(dim::ICON_SMALL), Sense::hover());
-                        paint_icon(
-                            ui,
-                            chevron_rect,
-                            Icon::ChevronDown,
-                            palette.text_muted_color(),
-                            None,
-                        );
+                        // Project selector: switching projects here updates the
+                        // active project in the inventory.
+                        let active_project_id = self.inventory.active_project_id();
+                        let active_name = self
+                            .inventory
+                            .active_project()
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("No project");
+                        let projects: Vec<(u64, String)> = self
+                            .inventory
+                            .projects()
+                            .iter()
+                            .map(|p| (p.id, p.name.clone()))
+                            .collect();
+                        let mut selected_project: Option<u64> = None;
+                        egui::ComboBox::from_id_salt(ids::PROJECT_SELECTOR)
+                            .selected_text(active_name)
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for (id, name) in &projects {
+                                    if ui
+                                        .selectable_label(active_project_id == Some(*id), name)
+                                        .clicked()
+                                    {
+                                        selected_project = Some(*id);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        if let Some(id) = selected_project {
+                            if let Err(error) = self.inventory.set_active_project(id) {
+                                self.navigator.error = Some(error.to_string());
+                            } else {
+                                self.persist_inventory();
+                            }
+                        }
+                        ui.add_space(space::ONE);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if !cfg!(target_os = "macos") {
                                 if IconButton::new(Icon::Close, &palette)
@@ -321,8 +339,6 @@ impl RovikApp {
             .active_tab
             .and_then(|index| self.tabs.get(index))
             .map(|tab| tab.target.clone());
-        let focus_quick_connect = self.focus_quick_connect;
-        self.focus_quick_connect = false;
         let locked = self.store_session.is_none();
 
         let action = {
@@ -354,7 +370,6 @@ impl RovikApp {
                             pending_targets: &pending_targets,
                             active_targets: &active_targets,
                             selected_target: selected_target.as_deref(),
-                            focus_quick_connect,
                             palette: &palette,
                         }
                         .show(ui);
@@ -371,8 +386,7 @@ impl RovikApp {
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
         use HostsAction::{
             Connect, ConnectSaved, CreateConnection, CreateProject, DeleteConnection,
-            DeleteProject, Hide, Reload, RenameProject, SelectProject, UnlockInventory,
-            UpdateConnection,
+            DeleteProject, Hide, Reload, RenameProject, UnlockInventory, UpdateConnection,
         };
         match action {
             UnlockInventory => {
@@ -402,15 +416,6 @@ impl RovikApp {
             }
             Reload => self.reload_config(),
             Hide => self.show_navigator = false,
-            SelectProject(id) => {
-                if let Err(error) = self.inventory.set_active_project(id) {
-                    self.navigator.error = Some(error.to_string());
-                } else {
-                    self.navigator.error = None;
-                    self.clear_navigator_forms();
-                    self.persist_inventory();
-                }
-            }
             CreateProject { name, password } => {
                 match self
                     .inventory
