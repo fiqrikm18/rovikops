@@ -340,9 +340,6 @@ impl RovikApp {
         let action = {
             let state = &mut self.navigator;
             let inventory = &mut self.inventory;
-            let store_error = self.store_error.as_deref();
-            let aliases = &self.aliases;
-            let config_error = self.config_error.as_deref();
             let mut action = None;
             egui::SidePanel::left(ids::NAVIGATOR)
                 .resizable(true)
@@ -359,10 +356,7 @@ impl RovikApp {
                         action = HostsPanel {
                             state,
                             inventory,
-                            store_error,
                             locked,
-                            aliases,
-                            config_error,
                             pending_targets: &pending_targets,
                             active_targets: &active_targets,
                             selected_target: selected_target.as_deref(),
@@ -380,19 +374,11 @@ impl RovikApp {
     }
 
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
-        use HostsAction::{Connect, ConnectSaved, Hide, Reload, UnlockInventory};
+        use HostsAction::{ConnectSaved, CreateConnection, Hide, UnlockInventory};
         match action {
             UnlockInventory => {
                 self.store_dialog_open = true;
             }
-            Connect(target) => match self.navigator.auth.resolve() {
-                Ok(auth) => {
-                    self.navigator.error = None;
-                    self.connect_tab(ctx, target, auth);
-                    self.navigator.auth.clear_password();
-                }
-                Err(error) => self.navigator.error = Some(error),
-            },
             ConnectSaved(id) => {
                 let Some(connection) = self.inventory.connection(id).cloned() else {
                     self.navigator.error = Some(format!("Saved connection {id} no longer exists."));
@@ -402,12 +388,16 @@ impl RovikApp {
                     Ok(auth) => {
                         self.navigator.error = None;
                         self.connect_tab(ctx, connection.target, auth);
-                        self.navigator.auth.clear_password();
                     }
                     Err(error) => self.navigator.error = Some(error),
                 }
             }
-            Reload => self.reload_config(),
+            CreateConnection => {
+                self.navigator.error = None;
+                // Connection creation is handled by the select-project dialog
+                // at startup. This action is a placeholder for future direct
+                // creation from the sidebar.
+            }
             Hide => self.show_navigator = false,
         }
     }

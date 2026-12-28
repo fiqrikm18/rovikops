@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, CornerRadius, Stroke};
 use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 use serde::{Deserialize, Serialize};
 
-use crate::design::{self, light_color, Rgb, color, dim, mix_rgb, to_color32};
+use crate::design::{self, Rgb, color, dim, light_color, mix_rgb, to_color32};
 
 const ANSI_CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 

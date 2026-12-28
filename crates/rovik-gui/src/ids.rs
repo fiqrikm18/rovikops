@@ -23,6 +23,8 @@ pub(crate) const INSPECTOR_GRID: &str = "rovik_inspector_grid";
 pub(crate) const SETTINGS_WINDOW: &str = "rovik_settings_window";
 /// Prompt dialog modal id.
 pub(crate) const PROMPT_DIALOG: &str = "rovik_prompt_dialog";
+/// Select project dialog modal id.
+pub(crate) const PROJECT_DIALOG: &str = "rovik_select_project_dialog";
 /// Inventory master-password unlock/setup modal id.
 pub(crate) const STORE_UNLOCK_DIALOG: &str = "rovik_store_unlock_dialog";
 /// Theme preset selector id.
@@ -43,8 +45,6 @@ pub(crate) const TAB_CLOSE_SUFFIX: &str = "close";
 pub(crate) const NAVIGATOR_SCROLL: &str = "rovik_navigator_scroll";
 /// Project selector combo id.
 pub(crate) const PROJECT_SELECTOR: &str = "rovik_project_selector";
-/// Authentication method combo id.
-pub(crate) const AUTH_METHOD_COMBO: &str = "rovik_auth_method";
 /// Settings content scroll area id.
 pub(crate) const SETTINGS_SCROLL: &str = "rovik_settings_scroll";
 
@@ -73,7 +73,7 @@ mod tests {
             TAB_CLOSE_SUFFIX,
             NAVIGATOR_SCROLL,
             PROJECT_SELECTOR,
-            AUTH_METHOD_COMBO,
+            PROJECT_DIALOG,
             SETTINGS_SCROLL,
             RESIZE_EDGE,
         ];

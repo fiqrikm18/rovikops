@@ -68,6 +68,7 @@ impl AuthDraft {
     }
 
     /// Drop the in-memory password after a connection attempt starts.
+    #[allow(dead_code)]
     pub(crate) fn clear_password(&mut self) {
         self.password.clear();
     }
