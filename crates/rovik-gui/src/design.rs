@@ -192,6 +192,43 @@ pub mod color {
     pub const ACCENT_ALERT: Rgb = [0xEF, 0x44, 0x44];
 }
 
+/// JetBrains New UI Light palette (mirrors the dark palette in light tones).
+pub mod light_color {
+    use super::Rgb;
+    /// Main window canvas, editor/workspace, toolbar, rail, status bar.
+    pub const BG_BASE: Rgb = [0xF5, 0xF5, 0xF5];
+    /// Tool window islands, modals, inputs on the canvas.
+    pub const BG_PANEL: Rgb = [0xEE, 0xEE, 0xEE];
+    /// Row, button, and tab hover state.
+    pub const BG_HOVER: Rgb = [0xE5, 0xE5, 0xE5];
+    /// Selected rows, active tab, selected tool window icon.
+    pub const BG_SELECTED: Rgb = [0xBB, 0xDE, 0xFB];
+    /// Pressed button and row state.
+    pub const BG_PRESSED: Rgb = [0xD0, 0xD0, 0xD0];
+    /// 1px panel outlines, input borders, and dividers.
+    pub const BORDER_SUBTLE: Rgb = [0xCF, 0xCF, 0xCF];
+    /// Primary action, focus ring, and active indicator.
+    pub const ACCENT_BLUE: Rgb = [0x35, 0x74, 0xF0];
+    /// 1px focus ring and active control outline.
+    pub const BORDER_FOCUS: Rgb = ACCENT_BLUE;
+    /// Primary text and active labels.
+    pub const TEXT_PRIMARY: Rgb = [0x1F, 0x1F, 0x1F];
+    /// Inactive tabs and secondary labels.
+    pub const TEXT_SECONDARY: Rgb = [0x66, 0x66, 0x66];
+    /// Metadata, section captions, placeholders.
+    pub const TEXT_MUTED: Rgb = [0x99, 0x99, 0x99];
+    /// SSH status, online nodes, active tunnels.
+    pub const ACCENT_SSH: Rgb = [0x22, 0xC5, 0x5E];
+    /// Kubernetes context, cluster/pod status.
+    pub const ACCENT_K8S: Rgb = [0x38, 0xBD, 0xF8];
+    /// File transfers, SFTP endpoints.
+    pub const ACCENT_SFTP: Rgb = [0xA8, 0x55, 0xF7];
+    /// Pending states, warnings, high latency.
+    pub const ACCENT_WARN: Rgb = [0xF5, 0x9E, 0x0B];
+    /// Errors, failed states, destructive actions.
+    pub const ACCENT_ALERT: Rgb = [0xEF, 0x44, 0x44];
+}
+
 /// Convert an RGB triple to an egui `Color32`.
 pub fn to_color32(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])

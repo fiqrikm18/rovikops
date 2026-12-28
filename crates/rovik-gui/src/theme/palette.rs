@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, CornerRadius, Stroke};
 use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 use serde::{Deserialize, Serialize};
 
-use crate::design::{self, Rgb, color, dim, mix_rgb, to_color32};
+use crate::design::{self, light_color, Rgb, color, dim, mix_rgb, to_color32};
 
 const ANSI_CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
@@ -51,6 +51,7 @@ impl Palette {
     pub(crate) fn preset(preset: ThemePreset) -> Option<Self> {
         match preset {
             ThemePreset::RovikDark => Some(Self::rovik_dark()),
+            ThemePreset::RovikLight => Some(Self::rovik_light()),
             ThemePreset::Graphite => Some(Self::graphite()),
             ThemePreset::SolarizedLight => Some(Self::solarized_light()),
             ThemePreset::HighContrast => Some(Self::high_contrast()),
@@ -72,6 +73,24 @@ impl Palette {
             terminal_bg: color::BG_BASE,
             cursor: color::TEXT_PRIMARY,
             selection: color::BG_SELECTED,
+            ansi: ANSI_16,
+        }
+    }
+
+    pub(crate) fn rovik_light() -> Self {
+        // JetBrains New UI Light palette - light counterpart to Rovik Dark.
+        Self {
+            surface: light_color::BG_BASE,
+            panel: light_color::BG_PANEL,
+            border: light_color::BORDER_SUBTLE,
+            hover: light_color::BG_HOVER,
+            text: light_color::TEXT_PRIMARY,
+            accent: color::ACCENT_BLUE,
+            danger: color::ACCENT_ALERT,
+            terminal_fg: light_color::TEXT_PRIMARY,
+            terminal_bg: light_color::BG_BASE,
+            cursor: light_color::TEXT_PRIMARY,
+            selection: light_color::BG_SELECTED,
             ansi: ANSI_16,
         }
     }
@@ -490,6 +509,7 @@ const ANSI_16: [Rgb; 16] = [
 pub(crate) enum ThemePreset {
     #[default]
     RovikDark,
+    RovikLight,
     Graphite,
     SolarizedLight,
     HighContrast,
@@ -497,8 +517,9 @@ pub(crate) enum ThemePreset {
 }
 
 impl ThemePreset {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::RovikDark,
+        Self::RovikLight,
         Self::Graphite,
         Self::SolarizedLight,
         Self::HighContrast,
@@ -508,6 +529,7 @@ impl ThemePreset {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::RovikDark => "Rovik Dark",
+            Self::RovikLight => "Rovik Light",
             Self::Graphite => "Graphite",
             Self::SolarizedLight => "Solarized Light",
             Self::HighContrast => "High Contrast",

@@ -1,6 +1,6 @@
 use super::palette::{CursorStyle, Palette, ThemePreset};
 use super::settings::{DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, GuiSettings};
-use crate::design::{color, dim, mix_rgb, text, to_color32};
+use crate::design::{color, dim, light_color, mix_rgb, text, to_color32};
 use eframe::egui::{Color32, CornerRadius};
 use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 
@@ -9,6 +9,7 @@ fn presets_are_distinct_and_custom_has_no_preset_palette() {
     let mut seen = Vec::new();
     for preset in [
         ThemePreset::RovikDark,
+        ThemePreset::RovikLight,
         ThemePreset::Graphite,
         ThemePreset::SolarizedLight,
         ThemePreset::HighContrast,
@@ -51,6 +52,30 @@ fn rovik_dark_uses_new_ui_hex_defaults() {
     assert_eq!(
         palette.pressed_color(),
         to_color32(mix_rgb(color::BG_HOVER, color::TEXT_PRIMARY, 0.05))
+    );
+}
+
+#[test]
+fn rovik_light_uses_new_ui_light_defaults() {
+    let palette = Palette::rovik_light();
+    assert_eq!(palette.surface, light_color::BG_BASE);
+    assert_eq!(palette.panel, light_color::BG_PANEL);
+    assert_eq!(palette.border, light_color::BORDER_SUBTLE);
+    assert_eq!(palette.hover, light_color::BG_HOVER);
+    assert_eq!(palette.text, light_color::TEXT_PRIMARY);
+    assert_eq!(palette.accent, color::ACCENT_BLUE);
+    assert_eq!(palette.danger, color::ACCENT_ALERT);
+    assert_eq!(palette.terminal_bg, light_color::BG_BASE);
+    assert_eq!(palette.cursor, light_color::TEXT_PRIMARY);
+    assert_eq!(palette.selection, light_color::BG_SELECTED);
+    assert!(!palette.is_dark());
+    assert_eq!(
+        palette.text_secondary_color(),
+        to_color32(mix_rgb(
+            light_color::TEXT_PRIMARY,
+            light_color::BG_BASE,
+            0.22
+        ))
     );
 }
 
