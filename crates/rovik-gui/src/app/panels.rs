@@ -375,6 +375,7 @@ impl RovikApp {
 
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
         use HostsAction::{ConnectSaved, CreateConnection, Hide, UnlockInventory};
+
         match action {
             UnlockInventory => {
                 self.store_dialog_open = true;

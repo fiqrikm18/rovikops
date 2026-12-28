@@ -99,7 +99,7 @@ impl PaneTree {
             })
     }
 
-    /// The tab shown by leaf `id`, or `None` when the leaf is empty or gone.
+    /// The tab shown by leaf `id`, if any.
     pub(crate) fn leaf_tab(&self, id: u64) -> Option<usize> {
         self.find_leaf(id).and_then(|node| match node {
             PaneNode::Leaf { tab, .. } => *tab,
@@ -320,6 +320,16 @@ impl PaneTree {
         }
         rec(&self.root)
     }
+
+    /// Add a new empty leaf pane; focus moves to it.
+    pub(crate) fn add_empty_tab(&mut self) {
+        if self.focused_tab().is_none() {
+            // Focused leaf is empty; nothing to do (it's already an empty tab).
+            return;
+        }
+        // Split the focused leaf; focus moves to the new empty leaf.
+        self.split_focused(false);
+    }
 }
 
 /// Rebuild `node` without leaf `id`. Precondition: `id` exists and is not the
@@ -486,11 +496,11 @@ mod tests {
 
     #[test]
     fn remove_root_leaf_is_noop() {
-        let mut tree = PaneTree::single(Some(3));
+        let mut tree = PaneTree::single(Some(0));
         let root = tree.focused_leaf;
         tree.remove_leaf(root);
         assert_eq!(tree.leaf_count(), 1);
         assert_eq!(tree.focused_leaf, root);
-        assert_eq!(tree.focused_tab(), Some(3));
+        assert_eq!(tree.focused_tab(), Some(0));
     }
 }

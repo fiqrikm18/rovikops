@@ -323,6 +323,31 @@ impl RovikApp {
                     }
                 }
             }
+            SelectProjectDialogOutcome::RenameProject { id, name } => {
+                if let Err(error) = self.inventory.rename_project(id, &name) {
+                    self.navigator.error = Some(error.to_string());
+                } else {
+                    self.persist_inventory();
+                }
+            }
+            SelectProjectDialogOutcome::DeleteProject(id) => {
+                if let Err(error) = self.inventory.delete_project(id) {
+                    self.navigator.error = Some(error.to_string());
+                } else {
+                    // If the deleted project was active, select another one
+                    if self.inventory.active_project_id() != Some(id) {
+                        // Active project unchanged
+                    } else {
+                        let first_project = self.inventory.projects().first().map(|p| p.id);
+                        if let Some(pid) = first_project {
+                            if let Err(error) = self.inventory.set_active_project(pid) {
+                                self.navigator.error = Some(error.to_string());
+                            }
+                        }
+                    }
+                    self.persist_inventory();
+                }
+            }
         }
     }
 

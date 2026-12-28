@@ -2,13 +2,16 @@
 //!
 //! The panel mutates only the passed [`GuiSettings`] and reports whether
 //! anything changed so the app can reapply visuals and persist settings.
+//!
+//! Settings are organized into functional groups similar to IntelliJ IDEA's
+//! settings dialog: Appearance, Terminal, Editor, and Startup.
 
-use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Slider, Ui};
+use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Slider, Ui, Vec2};
 
 use crate::design::{Rgb, space, text};
 use crate::ids;
 use crate::theme::{CursorStyle, GuiSettings, Palette, ThemePreset};
-use crate::widgets::{ButtonKind, button, hairline, section_caption};
+use crate::widgets::{ButtonKind, button};
 
 type ColorField = fn(&mut GuiSettings) -> &mut Rgb;
 
@@ -57,15 +60,22 @@ impl ResetConfirmation {
     }
 }
 
-fn label_style(ui: &mut Ui, title: &str, palette: &Palette) {
+fn section_title(ui: &mut Ui, title: &str, palette: &Palette) {
     ui.label(
         RichText::new(title)
-            .size(text::BODY)
-            .color(palette.text_color()),
+            .size(text::SMALL)
+            .strong()
+            .color(palette.text_muted_color()),
     );
 }
 
 /// Render the settings panel and return true when settings changed.
+///
+/// Settings are grouped into functional sections:
+/// - Appearance: Theme, UI colors, ANSI colors
+/// - Terminal: Font size, Line height, Scrollback, Cursor style
+/// - Startup: Open last project on startup
+/// - Actions: Reset to defaults
 ///
 /// Numeric fields are sanitized before returning. The panel is meant to live
 /// inside a side panel or scroll area owned by the caller.
@@ -81,9 +91,13 @@ pub(crate) fn settings_panel(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, space::TWO);
 
-            section_caption(ui, "Theme", &palette);
-            ui.add_space(space::TWO);
+            // ---- Appearance ----
+            section_title(ui, "Appearance", &palette);
+            ui.add_space(space::ONE);
+
+            // Theme
             let mut selected_preset = settings.theme;
             egui::ComboBox::from_id_salt(ids::THEME_PRESET_COMBO)
                 .selected_text(selected_preset.label())
@@ -98,24 +112,34 @@ pub(crate) fn settings_panel(
                 palette = settings.palette.clone();
                 changed = true;
             }
+            ui.add_space(space::ONE);
 
-            ui.add_space(space::FOUR);
-            section_caption(ui, "UI colors", &palette);
-            ui.add_space(space::TWO);
+            section_title(ui, "UI colors", &palette);
+            ui.add_space(space::ONE);
             let palette_before = settings.palette.clone();
             egui::Grid::new(ids::UI_COLORS_GRID)
                 .num_columns(2)
                 .spacing([space::TWO, space::ONE])
                 .show(ui, |ui| {
                     for (label, field) in UI_COLOR_LABELS {
-                        label_style(ui, label, &palette);
+                        ui.label(
+                            RichText::new(label)
+                                .size(text::SMALL)
+                                .color(palette.text_secondary_color()),
+                        );
                         ui.color_edit_button_srgb(field(settings));
                         ui.end_row();
                     }
                 });
-            ui.add_space(space::THREE);
-            section_caption(ui, "ANSI colors", &palette);
-            ui.add_space(space::TWO);
+            if settings.palette != palette_before {
+                settings.mark_palette_custom();
+                palette = settings.palette.clone();
+                changed = true;
+            }
+            ui.add_space(space::ONE);
+
+            section_title(ui, "ANSI colors", &palette);
+            ui.add_space(space::ONE);
             egui::Grid::new(ids::ANSI_COLORS_GRID)
                 .num_columns(8)
                 .spacing([space::ONE, space::ONE])
@@ -134,11 +158,12 @@ pub(crate) fn settings_panel(
                 changed = true;
             }
 
-            ui.add_space(space::FOUR);
-            hairline(ui, &palette);
             ui.add_space(space::THREE);
-            section_caption(ui, "Terminal", &palette);
-            ui.add_space(space::TWO);
+
+            // ---- Terminal ----
+            section_title(ui, "Terminal", &palette);
+            ui.add_space(space::ONE);
+
             if ui
                 .add(
                     Slider::new(
@@ -147,7 +172,7 @@ pub(crate) fn settings_panel(
                     )
                     .text(
                         RichText::new("Font size")
-                            .size(text::BODY)
+                            .size(text::SMALL)
                             .color(palette.text_color()),
                     )
                     .step_by(0.5),
@@ -164,7 +189,7 @@ pub(crate) fn settings_panel(
                     )
                     .text(
                         RichText::new("Line height")
-                            .size(text::BODY)
+                            .size(text::SMALL)
                             .color(palette.text_color()),
                     )
                     .step_by(0.05),
@@ -181,7 +206,7 @@ pub(crate) fn settings_panel(
                     )
                     .text(
                         RichText::new("Scrollback lines")
-                            .size(text::BODY)
+                            .size(text::SMALL)
                             .color(palette.text_color()),
                     )
                     .logarithmic(true),
@@ -196,10 +221,14 @@ pub(crate) fn settings_panel(
                     .color(palette.text_muted_color()),
             );
 
-            ui.add_space(space::TWO);
+            ui.add_space(space::ONE);
             let mut cursor_style = settings.cursor_style;
             ui.horizontal(|ui| {
-                label_style(ui, "Cursor", &palette);
+                ui.label(
+                    RichText::new("Cursor style")
+                        .size(text::SMALL)
+                        .color(palette.text_secondary_color()),
+                );
                 egui::ComboBox::from_id_salt(ids::CURSOR_STYLE_COMBO)
                     .selected_text(cursor_style.label())
                     .show_ui(ui, |ui| {
@@ -216,7 +245,7 @@ pub(crate) fn settings_panel(
                 .checkbox(
                     &mut settings.cursor_blink,
                     RichText::new("Blink cursor")
-                        .size(text::BODY)
+                        .size(text::SMALL)
                         .color(palette.text_color()),
                 )
                 .changed()
@@ -224,16 +253,16 @@ pub(crate) fn settings_panel(
                 changed = true;
             }
 
-            ui.add_space(space::FOUR);
-            hairline(ui, &palette);
             ui.add_space(space::THREE);
-            section_caption(ui, "Startup", &palette);
-            ui.add_space(space::TWO);
+
+            // ---- Startup ----
+            section_title(ui, "Startup", &palette);
+            ui.add_space(space::ONE);
             if ui
                 .checkbox(
                     &mut settings.open_last_project_on_startup,
                     RichText::new("Open last project on startup")
-                        .size(text::BODY)
+                        .size(text::SMALL)
                         .color(palette.text_color()),
                 )
                 .changed()
@@ -241,14 +270,16 @@ pub(crate) fn settings_panel(
                 changed = true;
             }
 
-            ui.add_space(space::FOUR);
-            hairline(ui, &palette);
-            ui.add_space(space::FOUR);
+            ui.add_space(space::THREE);
+
+            // ---- Actions ----
+            section_title(ui, "Actions", &palette);
+            ui.add_space(space::ONE);
             if reset.is_armed() {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Reset all settings?")
-                            .size(text::BODY)
+                            .size(text::SMALL)
                             .color(palette.text_secondary_color()),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

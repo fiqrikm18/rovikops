@@ -259,14 +259,26 @@ impl RovikApp {
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(space::ONE, 0.0);
-                                for (index, tab) in self.tabs.iter().enumerate() {
-                                    let active = self.active_tab == Some(index);
-                                    let status_color = tab.status.color(&palette);
-                                    let tooltip = tab.status.tooltip();
-                                    ui.push_id(tab.id, |ui| {
+                                let tab_data: Vec<(usize, bool, Color32, String, String, u64)> =
+                                    self.tabs
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(index, tab)| {
+                                            let active = self.active_tab == Some(index);
+                                            let status_color = tab.status.color(&palette);
+                                            let tooltip = tab.status.tooltip();
+                                            let target = tab.target.clone();
+                                            let tab_id = tab.id;
+                                            (index, active, status_color, tooltip, target, tab_id)
+                                        })
+                                        .collect();
+                                for (index, active, status_color, tooltip, target, tab_id) in
+                                    tab_data
+                                {
+                                    ui.push_id(tab_id, |ui| {
                                         let (response, pill_response) = tab_pill(
                                             ui,
-                                            &tab.target,
+                                            &target,
                                             active,
                                             status_color,
                                             &tooltip,
@@ -294,14 +306,8 @@ impl RovikApp {
                                             }
                                             ui.separator();
                                             if menu_item(ui, "New tab") {
-                                                if self.inventory.active_project_id().is_some() {
-                                                    self.navigator.connection_dialog =
-                                                        Some(ConnectionDialogState::create());
-                                                } else {
-                                                    self.show_select_project_dialog = true;
-                                                    self.navigator.select_project_dialog =
-                                                        Some(SelectProjectDialogState::create());
-                                                }
+                                                self.panes.add_empty_tab();
+                                                self.sync_active_tab();
                                                 ui.close();
                                             }
                                         });
@@ -312,14 +318,8 @@ impl RovikApp {
                                     .show(ui)
                                     .clicked()
                                 {
-                                    if self.inventory.active_project_id().is_some() {
-                                        self.navigator.connection_dialog =
-                                            Some(ConnectionDialogState::create());
-                                    } else {
-                                        self.show_select_project_dialog = true;
-                                        self.navigator.select_project_dialog =
-                                            Some(SelectProjectDialogState::create());
-                                    }
+                                    self.panes.add_empty_tab();
+                                    self.sync_active_tab();
                                 }
                             },
                         );
@@ -454,13 +454,8 @@ impl RovikApp {
             let mut close_after = false;
             window.show(ctx, |ui| {
                 if menu_item(ui, "New tab") {
-                    if self.inventory.active_project_id().is_some() {
-                        self.navigator.connection_dialog = Some(ConnectionDialogState::create());
-                    } else {
-                        self.show_select_project_dialog = true;
-                        self.navigator.select_project_dialog =
-                            Some(SelectProjectDialogState::create());
-                    }
+                    self.panes.add_empty_tab();
+                    self.sync_active_tab();
                     close_after = true;
                 }
                 if menu_item(ui, "Split right") {

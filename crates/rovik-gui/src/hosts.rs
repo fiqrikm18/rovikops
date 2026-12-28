@@ -47,6 +47,10 @@ pub(crate) struct SelectProjectDialogState {
     pub(crate) new_project_password: String,
     /// New project password confirmation (used when show_project_form is true).
     pub(crate) new_project_confirm_password: String,
+    /// When true, show the rename form for the selected project.
+    pub(crate) show_rename_form: bool,
+    /// Rename project name (used when show_rename_form is true).
+    pub(crate) rename_name: String,
 }
 
 impl SelectProjectDialogState {
@@ -60,6 +64,8 @@ impl SelectProjectDialogState {
             new_project_name: String::new(),
             new_project_password: String::new(),
             new_project_confirm_password: String::new(),
+            show_rename_form: false,
+            rename_name: String::new(),
         }
     }
 }
@@ -73,6 +79,10 @@ pub(crate) enum SelectProjectDialogOutcome {
         name: String,
         password: Option<String>,
     },
+    /// Rename the selected project.
+    RenameProject { id: u64, name: String },
+    /// Delete the selected project.
+    DeleteProject(u64),
     /// Dismiss and stay on the empty workspace.
     Cancel,
 }
@@ -584,6 +594,10 @@ fn select_project_dialog_body(
         return render_project_dialog_body(ui, palette, dialog);
     }
 
+    if dialog.show_rename_form {
+        return render_rename_project_dialog_body(ui, palette, dialog, inventory);
+    }
+
     dialog_title(ui, "Select project", palette.text_color());
     ui.add_space(space::TWO);
     dialog_body(
@@ -592,6 +606,7 @@ fn select_project_dialog_body(
         "Choose a project to open. Locked projects require a password.",
     );
     ui.add_space(space::THREE);
+    let mut action = None;
     for project in inventory.projects() {
         let locked = project.password_hash.is_some();
         let selected = dialog.selected_project == Some(project.id);
@@ -667,6 +682,30 @@ fn select_project_dialog_body(
                 palette.alert_color(),
             );
         }
+        row_response.context_menu(|ui| {
+            ui.set_min_width(120.0);
+            if ui.button("Open").clicked() {
+                dialog.selected_project = Some(project.id);
+                ui.close();
+            }
+            if locked {
+                ui.add_enabled_ui(false, |ui| {
+                    ui.button("Rename").clicked();
+                });
+            } else {
+                if ui.button("Rename").clicked() {
+                    dialog.selected_project = Some(project.id);
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Delete").clicked() {
+                dialog.selected_project = Some(project.id);
+                action = Some(SelectProjectDialogOutcome::DeleteProject(project.id));
+                ui.close();
+            }
+        });
+
         if row_response.clicked() {
             dialog.selected_project = Some(project.id);
         }
@@ -715,14 +754,10 @@ fn select_project_dialog_body(
         }
         ui.add_space(space::ONE);
         let open_clicked = button(ui, "Open", ButtonKind::Primary, palette, can_open).clicked();
-        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
         if open_clicked && can_open {
             action = Some(SelectProjectDialogOutcome::Open(
                 dialog.selected_project.expect("checked above"),
             ));
-        }
-        if cancel_clicked {
-            action = Some(SelectProjectDialogOutcome::Cancel);
         }
     });
     action
@@ -824,6 +859,60 @@ fn render_project_dialog_body(
             dialog.new_project_name = String::new();
             dialog.new_project_password = String::new();
             dialog.new_project_confirm_password = String::new();
+            dialog.focus_requested = false;
+            action = None;
+        }
+    });
+    action
+}
+
+/// Render the rename project form within the select-project dialog.
+fn render_rename_project_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut SelectProjectDialogState,
+    inventory: &Inventory,
+) -> Option<SelectProjectDialogOutcome> {
+    let project_id = dialog
+        .selected_project
+        .expect("project selected for rename");
+    let project_name = inventory
+        .project(project_id)
+        .map(|p| p.name.clone())
+        .unwrap_or_default();
+
+    dialog_title(ui, "Rename project", palette.text_color());
+    ui.add_space(space::TWO);
+    field_label(ui, "Name", palette);
+    let name_response = text_input(
+        ui,
+        &mut dialog.rename_name,
+        &project_name,
+        ui.available_width(),
+        palette,
+    );
+    if !dialog.focus_requested {
+        name_response.request_focus();
+        dialog.focus_requested = true;
+    }
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let save_clicked = button(ui, "Save", ButtonKind::Primary, palette, true).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if save_clicked && !dialog.rename_name.trim().is_empty() {
+            dialog.show_rename_form = false;
+            let name = dialog.rename_name.trim().to_owned();
+            dialog.rename_name = String::new();
+            dialog.focus_requested = false;
+            action = Some(SelectProjectDialogOutcome::RenameProject {
+                id: project_id,
+                name,
+            });
+        }
+        if cancel_clicked {
+            dialog.show_rename_form = false;
+            dialog.rename_name = String::new();
             dialog.focus_requested = false;
             action = None;
         }
