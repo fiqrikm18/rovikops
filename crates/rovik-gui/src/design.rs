@@ -148,6 +148,8 @@ pub mod text {
     pub const BODY: f32 = 12.0;
     /// Meta / badge / caption — 11px / weight 400.
     pub const META: f32 = 11.0;
+    /// Small secondary text — 10px / weight 400.
+    pub const SMALL: f32 = 10.0;
     /// Terminal output — 13px monospace.
     pub const TERMINAL: f32 = 13.0;
 }

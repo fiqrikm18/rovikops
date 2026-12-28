@@ -303,6 +303,26 @@ impl RovikApp {
             SelectProjectDialogOutcome::Cancel => {
                 self.show_select_project_dialog = false;
             }
+            SelectProjectDialogOutcome::NewProject { name, password } => {
+                if let Err(error) = self
+                    .inventory
+                    .create_project_with_password(&name, password.as_deref())
+                {
+                    self.navigator.error = Some(error.to_string());
+                    // Re-show the dialog with the error.
+                    self.show_select_project_dialog = true;
+                    self.navigator.select_project_dialog = Some(SelectProjectDialogState::create());
+                    return;
+                }
+                // Select the newly created project and open it.
+                if let Some(project) = self.inventory.projects().iter().find(|p| p.name == name) {
+                    if let Err(error) = self.inventory.set_active_project(project.id) {
+                        self.navigator.error = Some(error.to_string());
+                    } else {
+                        self.persist_inventory();
+                    }
+                }
+            }
         }
     }
 

@@ -399,9 +399,16 @@ impl RovikApp {
                     return;
                 };
                 match self.inventory.create_connection(project_id, draft) {
-                    Ok(_) => {
+                    Ok(connection) => {
                         self.navigator.error = None;
                         self.persist_inventory();
+                        // Open the new connection in a new tab.
+                        match ResolvedAuth::from_saved(&connection.auth) {
+                            Ok(auth) => {
+                                self.connect_tab(ctx, connection.target, auth);
+                            }
+                            Err(error) => self.navigator.error = Some(error.to_string()),
+                        }
                     }
                     Err(error) => self.navigator.error = Some(error.to_string()),
                 }

@@ -39,6 +39,14 @@ pub(crate) struct SelectProjectDialogState {
     pub(crate) password: String,
     pub(crate) error: Option<String>,
     pub(crate) focus_requested: bool,
+    /// When true, show the new-project form instead of the project list.
+    pub(crate) show_project_form: bool,
+    /// New project name (used when show_project_form is true).
+    pub(crate) new_project_name: String,
+    /// New project password (used when show_project_form is true).
+    pub(crate) new_project_password: String,
+    /// New project password confirmation (used when show_project_form is true).
+    pub(crate) new_project_confirm_password: String,
 }
 
 impl SelectProjectDialogState {
@@ -48,6 +56,10 @@ impl SelectProjectDialogState {
             password: String::new(),
             error: None,
             focus_requested: false,
+            show_project_form: false,
+            new_project_name: String::new(),
+            new_project_password: String::new(),
+            new_project_confirm_password: String::new(),
         }
     }
 }
@@ -56,6 +68,11 @@ impl SelectProjectDialogState {
 pub(crate) enum SelectProjectDialogOutcome {
     /// Open the selected project.
     Open(u64),
+    /// Create a new project with this name and optional password.
+    NewProject {
+        name: String,
+        password: Option<String>,
+    },
     /// Dismiss and stay on the empty workspace.
     Cancel,
 }
@@ -563,6 +580,10 @@ fn select_project_dialog_body(
     inventory: &Inventory,
     dialog: &mut SelectProjectDialogState,
 ) -> Option<SelectProjectDialogOutcome> {
+    if dialog.show_project_form {
+        return render_project_dialog_body(ui, palette, dialog);
+    }
+
     dialog_title(ui, "Select project", palette.text_color());
     ui.add_space(space::TWO);
     dialog_body(
@@ -574,15 +595,81 @@ fn select_project_dialog_body(
     for project in inventory.projects() {
         let locked = project.password_hash.is_some();
         let selected = dialog.selected_project == Some(project.id);
-        ui.horizontal(|ui| {
-            let radio = ui.radio(selected, project.name.as_str());
-            if radio.clicked() {
-                dialog.selected_project = Some(project.id);
-            }
-            if locked {
-                ui.label(RichText::new("🔒").size(text::BODY));
-            }
-        });
+        let conn_count = inventory.connections_for(project.id).len();
+        ui.add_space(space::ONE);
+        let row_height = dim::TREE_ROW_HEIGHT;
+        let (rect, row_response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), row_height), Sense::click());
+        let hovered = row_response.hovered();
+        let pressed = row_response.is_pointer_button_down_on();
+        let fill = if selected {
+            palette.selected_color()
+        } else if pressed {
+            palette.pressed_color()
+        } else if hovered {
+            palette.hover_color()
+        } else {
+            Color32::TRANSPARENT
+        };
+        let radius = CornerRadius::same(dim::TREE_ROW_RADIUS as u8);
+        let painter = ui.painter_at(rect);
+        if fill != Color32::TRANSPARENT {
+            painter.rect_filled(rect, radius, fill);
+        }
+        if row_response.has_focus() {
+            paint_focus_ring(ui.painter(), rect, radius, palette);
+        }
+        let dot_center = Pos2::new(
+            rect.left() + dim::TREE_ROW_PADDING_H + dim::STATUS_DOT_SIZE * 0.5,
+            rect.center().y,
+        );
+        let dot_color = if locked {
+            palette.alert_color()
+        } else {
+            palette.text_muted_color()
+        };
+        paint_dot(&painter, dot_center, dot_color);
+        let text_x = rect.left() + dim::TREE_ROW_PADDING_H + dim::STATUS_DOT_SIZE + space::TWO;
+        let name_font = FontId::new(text::BODY, FontFamily::Proportional);
+        let name_galley =
+            painter.layout_no_wrap(project.name.clone(), name_font, palette.text_color());
+        painter.galley(
+            Pos2::new(text_x, rect.center().y - name_galley.size().y * 0.5),
+            name_galley,
+            palette.text_color(),
+        );
+        let detail_text = format!(
+            "{} saved connection{}",
+            conn_count,
+            if conn_count == 1 { "" } else { "s" }
+        );
+        let detail_font = FontId::new(text::META, FontFamily::Proportional);
+        let detail_galley =
+            painter.layout_no_wrap(detail_text, detail_font, palette.text_muted_color());
+        painter.galley(
+            Pos2::new(
+                rect.right() - dim::TREE_ROW_PADDING_H - detail_galley.size().x,
+                rect.center().y - detail_galley.size().y * 0.5,
+            ),
+            detail_galley,
+            palette.text_muted_color(),
+        );
+        if locked {
+            let lock_font = FontId::new(text::SMALL, FontFamily::Proportional);
+            let lock_galley =
+                painter.layout_no_wrap("🔒".to_string(), lock_font, palette.alert_color());
+            painter.galley(
+                Pos2::new(
+                    rect.left() + dim::TREE_ROW_PADDING_H + dim::STATUS_DOT_SIZE + space::TWO,
+                    rect.top() + space::TWO,
+                ),
+                lock_galley,
+                palette.alert_color(),
+            );
+        }
+        if row_response.clicked() {
+            dialog.selected_project = Some(project.id);
+        }
         if selected && locked {
             ui.add_space(space::ONE);
             let password_response = text_input_password(
@@ -623,6 +710,10 @@ fn select_project_dialog_body(
         };
     let mut action = None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if button(ui, "New project", ButtonKind::Secondary, palette, true).clicked() {
+            dialog.show_project_form = true;
+        }
+        ui.add_space(space::ONE);
         let open_clicked = button(ui, "Open", ButtonKind::Primary, palette, can_open).clicked();
         let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
         if open_clicked && can_open {
@@ -632,6 +723,109 @@ fn select_project_dialog_body(
         }
         if cancel_clicked {
             action = Some(SelectProjectDialogOutcome::Cancel);
+        }
+    });
+    action
+}
+
+/// Render the new project form within the select-project dialog.
+fn render_project_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut SelectProjectDialogState,
+) -> Option<SelectProjectDialogOutcome> {
+    dialog_title(ui, "New project", palette.text_color());
+    ui.add_space(space::TWO);
+    field_label(ui, "Name", palette);
+    let name_response = text_input(
+        ui,
+        &mut dialog.new_project_name,
+        "Project name",
+        ui.available_width(),
+        palette,
+    );
+    if !dialog.focus_requested {
+        name_response.request_focus();
+        dialog.focus_requested = true;
+    }
+    ui.add_space(space::ONE);
+    field_label(ui, "Password (optional)", palette);
+    let password_response = text_input_password(
+        ui,
+        &mut dialog.new_project_password,
+        "Leave empty for no password",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Confirm password", palette);
+    let confirm_response = text_input_password(
+        ui,
+        &mut dialog.new_project_confirm_password,
+        "Confirm",
+        ui.available_width(),
+        palette,
+    );
+    if !dialog.new_project_confirm_password.is_empty()
+        && dialog.new_project_password != dialog.new_project_confirm_password
+    {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new("Passwords do not match.")
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+    dialog.error = if dialog.new_project_name.trim().is_empty() {
+        Some(String::from("Name is required."))
+    } else if !dialog.new_project_confirm_password.is_empty()
+        && dialog.new_project_password != dialog.new_project_confirm_password
+    {
+        Some(String::from("Passwords do not match."))
+    } else {
+        None
+    };
+    if let Some(error) = dialog.error.as_ref() {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new(error)
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+    let can_save = dialog.error.is_none();
+    let text_focused =
+        name_response.has_focus() || password_response.has_focus() || confirm_response.has_focus();
+    let enter_submit = ui.input(|input| input.key_pressed(Key::Enter)) && text_focused;
+    let name = dialog.new_project_name.trim().to_owned();
+    let project_password = if dialog.new_project_password.trim().is_empty() {
+        None
+    } else {
+        Some(dialog.new_project_password.trim().to_owned())
+    };
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let create_clicked = button(ui, "Create", ButtonKind::Primary, palette, can_save).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if (create_clicked || enter_submit) && can_save {
+            dialog.show_project_form = false;
+            dialog.new_project_name = String::new();
+            dialog.new_project_password = String::new();
+            dialog.new_project_confirm_password = String::new();
+            dialog.focus_requested = false;
+            action = Some(SelectProjectDialogOutcome::NewProject {
+                name,
+                password: project_password,
+            });
+        }
+        if cancel_clicked {
+            dialog.show_project_form = false;
+            dialog.new_project_name = String::new();
+            dialog.new_project_password = String::new();
+            dialog.new_project_confirm_password = String::new();
+            dialog.focus_requested = false;
+            action = None;
         }
     });
     action

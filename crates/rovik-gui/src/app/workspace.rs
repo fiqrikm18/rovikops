@@ -24,6 +24,7 @@ use crate::widgets::{EmptyState, IconButton, empty_state, paint_dot, tab_pill};
 use super::RovikApp;
 use super::panes::{PaneNode, PaneTree};
 use super::tabs::{Tab, TabStatus};
+use crate::hosts::{ConnectionDialogState, SelectProjectDialogState};
 
 /// Configuration for rendering one terminal pane's content.
 struct PaneConfig<'a> {
@@ -224,7 +225,6 @@ impl RovikApp {
         let mut select_index = None;
         let mut close_index = None;
         let mut close_other_index = None;
-        let mut new_tab_clicked = false;
         let mut copy_screen_clicked = false;
         let mut split_leaf: Option<(u64, bool)> = None;
         let mut close_pane: Option<u64> = None;
@@ -294,7 +294,14 @@ impl RovikApp {
                                             }
                                             ui.separator();
                                             if menu_item(ui, "New tab") {
-                                                self.show_navigator = true;
+                                                if self.inventory.active_project_id().is_some() {
+                                                    self.navigator.connection_dialog =
+                                                        Some(ConnectionDialogState::create());
+                                                } else {
+                                                    self.show_select_project_dialog = true;
+                                                    self.navigator.select_project_dialog =
+                                                        Some(SelectProjectDialogState::create());
+                                                }
                                                 ui.close();
                                             }
                                         });
@@ -305,7 +312,14 @@ impl RovikApp {
                                     .show(ui)
                                     .clicked()
                                 {
-                                    new_tab_clicked = true;
+                                    if self.inventory.active_project_id().is_some() {
+                                        self.navigator.connection_dialog =
+                                            Some(ConnectionDialogState::create());
+                                    } else {
+                                        self.show_select_project_dialog = true;
+                                        self.navigator.select_project_dialog =
+                                            Some(SelectProjectDialogState::create());
+                                    }
                                 }
                             },
                         );
@@ -337,10 +351,6 @@ impl RovikApp {
                         }
                     }
                 }
-                if new_tab_clicked {
-                    self.show_navigator = true;
-                }
-
                 // ---- Pane tree ----
                 // Capture focus fresh: the tab-strip actions above (close,
                 // close-others) may have moved or recreated the tree.
@@ -360,7 +370,14 @@ impl RovikApp {
                         .action("Quick connect"),
                     );
                     if clicked {
-                        self.show_navigator = true;
+                        if self.inventory.active_project_id().is_some() {
+                            self.navigator.connection_dialog =
+                                Some(ConnectionDialogState::create());
+                        } else {
+                            self.show_select_project_dialog = true;
+                            self.navigator.select_project_dialog =
+                                Some(SelectProjectDialogState::create());
+                        }
                         ctx.request_repaint();
                     }
                 } else {
@@ -437,7 +454,13 @@ impl RovikApp {
             let mut close_after = false;
             window.show(ctx, |ui| {
                 if menu_item(ui, "New tab") {
-                    self.show_navigator = true;
+                    if self.inventory.active_project_id().is_some() {
+                        self.navigator.connection_dialog = Some(ConnectionDialogState::create());
+                    } else {
+                        self.show_select_project_dialog = true;
+                        self.navigator.select_project_dialog =
+                            Some(SelectProjectDialogState::create());
+                    }
                     close_after = true;
                 }
                 if menu_item(ui, "Split right") {
