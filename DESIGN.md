@@ -290,7 +290,9 @@ highlights in `border-focus` while dragged and resizes its two panes along its
 axis. An empty pane shows a centered icon and "Drop a tab here" / "No tab in this
 pane" muted text. The terminal viewport paints inside a `12px` padded rect; grid
 size is recalculated from the pane's size every frame, so terminals follow window
-and divider resizes.
+and divider resizes. Right-clicking the workspace opens a text-row context menu
+with New tab, Split right, Split down, Close split (hidden while only one pane is
+visible), and Copy screen text.
 
 **Inspector island:** sections use `11px` muted uppercase captions. `ACTIVE
 TAB` shows Status (colored dot plus label), Target, and Dimensions

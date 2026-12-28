@@ -47,7 +47,9 @@ struct PaneHeaderConfig<'a> {
     target: &'a str,
     palette: &'a Palette,
     copy_clicked: &'a mut bool,
-    split_leaf: &'a mut Option<u64>,
+    /// Pending split request: leaf id and whether the divider is horizontal
+    /// (top/bottom children when true, left/right when false).
+    split_leaf: &'a mut Option<(u64, bool)>,
     close_pane: &'a mut Option<u64>,
     /// The root pane cannot be collapsed, so it hides the close-pane button.
     is_root: bool,
@@ -69,7 +71,7 @@ struct PaneRenderCtx<'a> {
     terminal_focused: &'a mut bool,
     focused_leaf: &'a mut u64,
     copy_clicked: &'a mut bool,
-    split_leaf: &'a mut Option<u64>,
+    split_leaf: &'a mut Option<(u64, bool)>,
     close_pane: &'a mut Option<u64>,
     drop_tab: &'a mut Option<(u64, usize)>,
     sessions_to_close: &'a mut Vec<SshSession>,
@@ -86,13 +88,24 @@ impl RovikApp {
         self.sync_active_tab();
     }
 
+    /// Close pane `leaf`: close its tab, if any, then collapse the pane into
+    /// its sibling. The root leaf cannot be collapsed, so callers hide or
+    /// guard the action while the tree is a single pane.
+    fn close_pane_leaf(&mut self, leaf: u64) {
+        if let Some(tab) = self.panes.leaf_tab(leaf) {
+            self.close_tab(tab);
+        }
+        self.panes.remove_leaf(leaf);
+        self.sync_active_tab();
+    }
+
     pub(super) fn show_central_panel(&mut self, ctx: &egui::Context) -> Vec<SshSession> {
         let mut select_index = None;
         let mut close_index = None;
         let mut close_other_index = None;
         let mut new_tab_clicked = false;
         let mut copy_screen_clicked = false;
-        let mut split_leaf: Option<u64> = None;
+        let mut split_leaf: Option<(u64, bool)> = None;
         let mut close_pane: Option<u64> = None;
         let mut drop_tab: Option<(u64, usize)> = None;
         let mut sessions_to_close: Vec<SshSession> = Vec::new();
@@ -269,16 +282,12 @@ impl RovikApp {
                         self.sync_active_tab();
                     }
                 }
-                if let Some(leaf) = split_leaf {
-                    self.panes.split_leaf(leaf, false);
+                if let Some((leaf, horizontal)) = split_leaf {
+                    self.panes.split_leaf(leaf, horizontal);
                     self.sync_active_tab();
                 }
                 if let Some(leaf) = close_pane {
-                    if let Some(tab) = self.panes.leaf_tab(leaf) {
-                        self.close_tab(tab);
-                    }
-                    self.panes.remove_leaf(leaf);
-                    self.sync_active_tab();
+                    self.close_pane_leaf(leaf);
                 }
 
                 // ---- Window resize grips ----
@@ -364,8 +373,16 @@ impl RovikApp {
                     self.focus_quick_connect = true;
                     close_after = true;
                 }
-                if menu_item(ui, "Split workspace") {
+                if menu_item(ui, "Split right") {
                     self.split_workspace(false);
+                    close_after = true;
+                }
+                if menu_item(ui, "Split down") {
+                    self.split_workspace(true);
+                    close_after = true;
+                }
+                if self.panes.leaf_count() > 1 && menu_item(ui, "Close split") {
+                    self.close_pane_leaf(self.panes.focused_leaf);
                     close_after = true;
                 }
                 ui.separator();
@@ -679,11 +696,11 @@ fn show_pane_header(config: PaneHeaderConfig<'_>) {
                             *close_pane = Some(leaf_id);
                         }
                         if IconButton::new(Icon::Split, palette)
-                            .tooltip("Split pane (Ctrl+D)")
+                            .tooltip("Split right (Ctrl+D)")
                             .show(ui)
                             .clicked()
                         {
-                            *split_leaf = Some(leaf_id);
+                            *split_leaf = Some((leaf_id, false));
                         }
                         if IconButton::new(Icon::Copy, palette)
                             .tooltip("Copy screen text")
