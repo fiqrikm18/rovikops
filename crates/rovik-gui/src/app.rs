@@ -20,13 +20,14 @@ use std::sync::mpsc;
 
 use eframe::egui::{self, Key};
 use rovik_ssh::SshConfig;
-use rovik_store::{Inventory, Store};
+use rovik_store::{Inventory, OpenOutcome, Store, Unlocked, UnlockedStore};
 use tokio::runtime::Runtime;
 
 use crate::auth::ResolvedAuth;
 use crate::hosts::NavigatorState;
 use crate::prompt_dialog::{PendingPrompt, PromptDialogState, PromptQueue};
 use crate::settings_panel::ResetConfirmation;
+use crate::store_unlock::{StoreLock, StoreLockMode, StoreUnlockAction, show_store_unlock_dialog};
 use crate::theme::{self, GuiSettings};
 
 use connections::MESSAGE_POLL_INTERVAL;
@@ -47,7 +48,12 @@ pub(crate) struct RovikApp {
     config_error: Option<String>,
     navigator: NavigatorState,
     inventory: Inventory,
-    store: Option<Store>,
+    /// Unlocked inventory session; `None` while the store is locked.
+    store_session: Option<UnlockedStore>,
+    /// What the user must do while the store is locked.
+    store_lock: Option<StoreLock>,
+    /// Whether the unlock/setup modal is currently on screen.
+    store_dialog_open: bool,
     store_error: Option<String>,
     focus_quick_connect: bool,
     tabs: Vec<Tab>,
@@ -87,24 +93,6 @@ impl RovikApp {
             Err(error) => (SshConfig::default(), Some(error.to_string())),
         };
         let aliases = ssh_config.host_aliases();
-        let (inventory, store, store_error) = match Store::default_path() {
-            Some(path) => {
-                let store = Store::new(path);
-                match store.load() {
-                    Ok(inventory) => (inventory, Some(store), None),
-                    Err(error) => (
-                        Inventory::with_default_project(),
-                        Some(store),
-                        Some(error.to_string()),
-                    ),
-                }
-            }
-            None => (
-                Inventory::with_default_project(),
-                None,
-                Some(String::from("could not determine the local inventory path")),
-            ),
-        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -120,9 +108,11 @@ impl RovikApp {
             aliases,
             config_error,
             navigator: NavigatorState::default(),
-            inventory,
-            store,
-            store_error,
+            inventory: Inventory::with_default_project(),
+            store_session: None,
+            store_lock: None,
+            store_dialog_open: false,
+            store_error: None,
             focus_quick_connect: false,
             tabs: Vec::new(),
             active_tab: None,
@@ -143,6 +133,20 @@ impl RovikApp {
             shut_down: false,
         };
 
+        match Store::default_path() {
+            Some(path) => {
+                let store = Store::new(path);
+                let outcome = store.open();
+                app.apply_open_outcome(store, outcome);
+            }
+            None => {
+                app.store_lock = Some(StoreLock::fatal(String::from(
+                    "could not determine the local inventory path",
+                )));
+                app.store_dialog_open = true;
+            }
+        }
+
         if let Some(target) = initial_target {
             let target = target.trim();
             if !target.is_empty() {
@@ -152,12 +156,144 @@ impl RovikApp {
         app
     }
 
+    /// Apply a [`Store::open`] outcome to the app's store state.
+    fn apply_open_outcome(&mut self, store: Store, outcome: OpenOutcome) {
+        match outcome {
+            OpenOutcome::Unlocked(unlocked) => {
+                self.inventory = unlocked.inventory;
+                self.store_session = Some(unlocked.session);
+                self.store_lock = None;
+                self.store_dialog_open = false;
+            }
+            OpenOutcome::NeedsPassword => {
+                self.store_lock = Some(StoreLock {
+                    mode: StoreLockMode::NeedsPassword,
+                    store: Some(store),
+                    pending: None,
+                    message: String::new(),
+                    password: String::new(),
+                    confirm: String::new(),
+                    error: None,
+                    focus_requested: false,
+                });
+                self.store_dialog_open = true;
+            }
+            OpenOutcome::NeedsSetup { pending } => {
+                self.inventory = pending
+                    .clone()
+                    .unwrap_or_else(Inventory::with_default_project);
+                self.store_lock = Some(StoreLock {
+                    mode: StoreLockMode::NeedsSetup,
+                    store: Some(store),
+                    pending,
+                    message: String::new(),
+                    password: String::new(),
+                    confirm: String::new(),
+                    error: None,
+                    focus_requested: false,
+                });
+                self.store_dialog_open = true;
+            }
+            OpenOutcome::KeychainUnavailable(message) => {
+                self.store_lock = Some(StoreLock {
+                    mode: StoreLockMode::KeychainUnavailable,
+                    store: Some(store),
+                    pending: None,
+                    message,
+                    password: String::new(),
+                    confirm: String::new(),
+                    error: None,
+                    focus_requested: false,
+                });
+                self.store_dialog_open = true;
+            }
+            OpenOutcome::Error(message) => {
+                self.store_lock = Some(StoreLock::fatal(message));
+                self.store_dialog_open = true;
+            }
+        }
+    }
+
+    /// Render the unlock/setup modal while the store is locked.
+    fn render_store_unlock_dialog(&mut self, ctx: &egui::Context) {
+        if !self.store_dialog_open || self.store_lock.is_none() {
+            return;
+        }
+        let palette = self.settings.palette.clone();
+        let action = {
+            let lock = self.store_lock.as_mut().expect("lock checked above");
+            show_store_unlock_dialog(ctx, &palette, lock)
+        };
+        if let Some(action) = action {
+            self.handle_store_unlock_action(action);
+        }
+    }
+
+    /// Complete an unlock/setup/retry request from the modal dialog.
+    fn handle_store_unlock_action(&mut self, action: StoreUnlockAction) {
+        match action {
+            StoreUnlockAction::Unlock(password) => {
+                let Some(store) = self.store_lock.as_ref().and_then(|lock| lock.store.clone())
+                else {
+                    return;
+                };
+                match store.unlock_with_password(&password) {
+                    Ok(unlocked) => self.unlock_success(unlocked),
+                    Err(error) => {
+                        if let Some(lock) = self.store_lock.as_mut() {
+                            lock.fail(error.to_string());
+                        }
+                    }
+                }
+            }
+            StoreUnlockAction::Setup(password) => {
+                let Some(store) = self.store_lock.as_ref().and_then(|lock| lock.store.clone())
+                else {
+                    return;
+                };
+                let pending = self
+                    .store_lock
+                    .as_ref()
+                    .and_then(|lock| lock.pending.clone());
+                let inventory = pending.unwrap_or_else(Inventory::with_default_project);
+                match store.create_with_password(&inventory, &password) {
+                    Ok(unlocked) => self.unlock_success(unlocked),
+                    Err(error) => {
+                        if let Some(lock) = self.store_lock.as_mut() {
+                            lock.fail(error.to_string());
+                        }
+                    }
+                }
+            }
+            StoreUnlockAction::Retry => {
+                let Some(store) = self.store_lock.as_ref().and_then(|lock| lock.store.clone())
+                else {
+                    return;
+                };
+                let outcome = store.open();
+                self.apply_open_outcome(store, outcome);
+            }
+            StoreUnlockAction::Dismiss => {
+                self.store_dialog_open = false;
+            }
+        }
+    }
+
+    /// Transition to the unlocked state after a successful unlock or setup.
+    fn unlock_success(&mut self, unlocked: Unlocked) {
+        self.inventory = unlocked.inventory;
+        self.store_session = Some(unlocked.session);
+        self.store_lock = None;
+        self.store_dialog_open = false;
+        self.navigator.error = None;
+    }
+
     /// Persist the current inventory and surface any write error in the UI.
     fn persist_inventory(&mut self) {
-        let Some(store) = &self.store else {
+        let Some(session) = &self.store_session else {
             return;
         };
-        match store.save(&self.inventory) {
+        match session.save(&self.inventory) {
             Ok(()) => self.store_error = None,
             Err(error) => self.store_error = Some(error.to_string()),
         }
@@ -252,6 +388,7 @@ impl eframe::App for RovikApp {
         }
         self.show_settings_window(ctx);
         self.show_prompt_dialog(ctx);
+        self.render_store_unlock_dialog(ctx);
         #[cfg(not(target_os = "macos"))]
         workspace::show_window_resize_grips(ctx);
 

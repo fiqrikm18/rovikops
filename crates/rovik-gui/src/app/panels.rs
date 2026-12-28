@@ -319,6 +319,7 @@ impl RovikApp {
             .map(|tab| tab.target.clone());
         let focus_quick_connect = self.focus_quick_connect;
         self.focus_quick_connect = false;
+        let locked = self.store_session.is_none();
 
         let action = {
             let state = &mut self.navigator;
@@ -343,6 +344,7 @@ impl RovikApp {
                             state,
                             inventory,
                             store_error,
+                            locked,
                             aliases,
                             config_error,
                             pending_targets: &pending_targets,
@@ -365,9 +367,13 @@ impl RovikApp {
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
         use HostsAction::{
             Connect, ConnectSaved, CreateConnection, CreateProject, DeleteConnection,
-            DeleteProject, Hide, Reload, RenameProject, SelectProject, UpdateConnection,
+            DeleteProject, Hide, Reload, RenameProject, SelectProject, UnlockInventory,
+            UpdateConnection,
         };
         match action {
+            UnlockInventory => {
+                self.store_dialog_open = true;
+            }
             Connect(target) => match self.navigator.auth.resolve() {
                 Ok(auth) => {
                     self.navigator.error = None;

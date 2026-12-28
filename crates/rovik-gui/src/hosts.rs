@@ -31,6 +31,8 @@ pub(crate) enum HostsAction {
     Reload,
     /// Hide the navigator panel.
     Hide,
+    /// Open the inventory master-password unlock/setup dialog.
+    UnlockInventory,
     /// Switch the active project.
     SelectProject(u64),
     /// Create a project with this name.
@@ -143,6 +145,9 @@ pub(crate) struct HostsPanel<'a> {
     pub(crate) state: &'a mut NavigatorState,
     pub(crate) inventory: &'a Inventory,
     pub(crate) store_error: Option<&'a str>,
+    /// True while the encrypted inventory is locked; project and connection
+    /// management is disabled and an unlock action is offered instead.
+    pub(crate) locked: bool,
     pub(crate) aliases: &'a [String],
     pub(crate) config_error: Option<&'a str>,
     pub(crate) pending_targets: &'a [String],
@@ -158,6 +163,7 @@ impl HostsPanel<'_> {
             state,
             inventory,
             store_error,
+            locked,
             aliases,
             config_error,
             pending_targets,
@@ -207,6 +213,7 @@ impl HostsPanel<'_> {
                             inventory,
                             palette,
                             store_error,
+                            locked,
                             &mut action,
                         );
                         show_quick_connect(ui, state, palette, focus_quick_connect, &mut action);
@@ -216,6 +223,7 @@ impl HostsPanel<'_> {
                             state,
                             inventory,
                             palette,
+                            locked,
                             pending_targets,
                             active_targets,
                             selected_target,
@@ -245,8 +253,38 @@ fn show_project_section(
     inventory: &Inventory,
     palette: &Palette,
     store_error: Option<&str>,
+    locked: bool,
     action: &mut Option<HostsAction>,
 ) {
+    if locked {
+        ui.add_space(space::TWO);
+        ui.label(
+            RichText::new("Inventory locked")
+                .size(text::BODY)
+                .color(palette.text_secondary_color()),
+        );
+        ui.add_space(space::ONE);
+        muted_note(
+            ui,
+            palette,
+            "Unlock the encrypted inventory to manage projects and saved connections.",
+        );
+        ui.add_space(space::ONE);
+        if button(ui, "Unlock inventory", ButtonKind::Primary, palette, true).clicked() {
+            *action = Some(HostsAction::UnlockInventory);
+        }
+        ui.add_space(space::TWO);
+        let width = ui.available_width();
+        let (separator_rect, _) =
+            ui.allocate_exact_size(Vec2::new(width, dim::HAIRLINE), Sense::hover());
+        ui.painter().hline(
+            separator_rect.x_range(),
+            separator_rect.center().y,
+            egui::Stroke::new(dim::HAIRLINE, palette.border_color()),
+        );
+        return;
+    }
+
     if let Some(error) = store_error {
         ui.label(
             RichText::new(format!("Inventory error: {error}"))
@@ -547,12 +585,23 @@ fn show_connections_section(
     state: &mut NavigatorState,
     inventory: &Inventory,
     palette: &Palette,
+    locked: bool,
     pending_targets: &[String],
     active_targets: &[String],
     selected_target: Option<&str>,
     action: &mut Option<HostsAction>,
 ) {
     ui.add_space(space::THREE);
+    if locked {
+        section_caption(ui, "Connections", palette);
+        ui.add_space(space::ONE);
+        muted_note(
+            ui,
+            palette,
+            "Inventory locked — unlock to see saved connections.",
+        );
+        return;
+    }
     ui.horizontal(|ui| {
         section_caption(ui, "Connections", palette);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

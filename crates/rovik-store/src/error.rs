@@ -18,6 +18,17 @@ pub enum Error {
     /// No saved connection with the requested id exists.
     #[error("connection not found: {0}")]
     ConnectionNotFound(u64),
+    /// Authenticated decryption failed: the key is wrong or the file was
+    /// tampered with.
+    #[error("inventory authentication failed: incorrect key or corrupted data")]
+    Authentication,
+    /// A cryptographic operation failed: random generation, key derivation,
+    /// or envelope encoding.
+    #[error("inventory crypto failed: {0}")]
+    Crypto(String),
+    /// The OS keychain could not be reached or its key entry is missing.
+    #[error("keychain unavailable: {0}")]
+    Keychain(String),
 }
 
 /// Result type for inventory operations.

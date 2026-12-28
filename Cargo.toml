@@ -43,3 +43,13 @@ serde_json = "1"
 # Terminal core with reflow-on-resize. Default features pull the PTY driver,
 # which Rovik does not need (rovik-ssh owns connections), so only the core.
 rio-vt = { version = "0.6", default-features = false }
+# Inventory encryption at rest. AES-256-GCM for authenticated encryption,
+# Argon2id for the master-password key derivation, `keyring` for the OS
+# keychain, `zeroize` to clear key material, and `getrandom` for keys,
+# nonces, and salts. The keyring Linux backend is Secret Service (the only
+# backend that persists across reboots); keyutils is an in-memory cache.
+aes-gcm = "0.11"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+zeroize = "1.9"
+getrandom = "0.4"

@@ -10,6 +10,7 @@ mod icons;
 mod ids;
 mod prompt_dialog;
 mod settings_panel;
+mod store_unlock;
 mod terminal;
 mod theme;
 mod widgets;
