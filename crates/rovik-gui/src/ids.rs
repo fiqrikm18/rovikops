@@ -25,12 +25,6 @@ pub(crate) const SETTINGS_WINDOW: &str = "rovik_settings_window";
 pub(crate) const PROMPT_DIALOG: &str = "rovik_prompt_dialog";
 /// Inventory master-password unlock/setup modal id.
 pub(crate) const STORE_UNLOCK_DIALOG: &str = "rovik_store_unlock_dialog";
-/// New/edit connection modal id.
-pub(crate) const CONNECTION_DIALOG: &str = "rovik_connection_dialog";
-/// Delete connection confirmation modal id.
-pub(crate) const CONNECTION_DELETE_DIALOG: &str = "rovik_connection_delete_dialog";
-/// New project modal id.
-pub(crate) const PROJECT_DIALOG: &str = "rovik_project_dialog";
 /// Theme preset selector id.
 pub(crate) const THEME_PRESET_COMBO: &str = "rovik_theme_preset";
 /// UI color swatch grid id.
@@ -51,8 +45,6 @@ pub(crate) const NAVIGATOR_SCROLL: &str = "rovik_navigator_scroll";
 pub(crate) const PROJECT_SELECTOR: &str = "rovik_project_selector";
 /// Authentication method combo id.
 pub(crate) const AUTH_METHOD_COMBO: &str = "rovik_auth_method";
-/// Connection editor authentication mode combo id.
-pub(crate) const CONNECTION_AUTH_COMBO: &str = "rovik_connection_auth_method";
 /// Settings content scroll area id.
 pub(crate) const SETTINGS_SCROLL: &str = "rovik_settings_scroll";
 
@@ -72,8 +64,6 @@ mod tests {
             SETTINGS_WINDOW,
             PROMPT_DIALOG,
             STORE_UNLOCK_DIALOG,
-            CONNECTION_DIALOG,
-            PROJECT_DIALOG,
             THEME_PRESET_COMBO,
             UI_COLORS_GRID,
             ANSI_COLORS_GRID,
@@ -84,7 +74,6 @@ mod tests {
             NAVIGATOR_SCROLL,
             PROJECT_SELECTOR,
             AUTH_METHOD_COMBO,
-            CONNECTION_AUTH_COMBO,
             SETTINGS_SCROLL,
             RESIZE_EDGE,
         ];

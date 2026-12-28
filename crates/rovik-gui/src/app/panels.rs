@@ -7,12 +7,7 @@ use eframe::egui::{
 
 use crate::auth::ResolvedAuth;
 use crate::design::{dim, margin_all, margin_xy, panel, space, text};
-use crate::hosts::{
-    ConnectionDeleteDialogOutcome, ConnectionDialogOutcome, ConnectionDialogState, ConnectionType,
-    ConnectionTypeDialogOutcome, HostsAction, HostsPanel, ProjectDialogOutcome,
-    render_connection_delete_dialog, render_connection_dialog, render_connection_type_dialog,
-    render_project_dialog,
-};
+use crate::hosts::{HostsAction, HostsPanel};
 use crate::icons::{Icon, paint_icon};
 use crate::ids;
 use crate::prompt_dialog::PromptOutcome;
@@ -344,7 +339,7 @@ impl RovikApp {
 
         let action = {
             let state = &mut self.navigator;
-            let inventory = &self.inventory;
+            let inventory = &mut self.inventory;
             let store_error = self.store_error.as_deref();
             let aliases = &self.aliases;
             let config_error = self.config_error.as_deref();
@@ -385,10 +380,7 @@ impl RovikApp {
     }
 
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
-        use HostsAction::{
-            Connect, ConnectSaved, CreateConnection, CreateProject, DeleteConnection,
-            DeleteProject, Hide, Reload, RenameProject, UnlockInventory, UpdateConnection,
-        };
+        use HostsAction::{Connect, ConnectSaved, Hide, Reload, UnlockInventory};
         match action {
             UnlockInventory => {
                 self.store_dialog_open = true;
@@ -417,163 +409,18 @@ impl RovikApp {
             }
             Reload => self.reload_config(),
             Hide => self.show_navigator = false,
-            CreateProject { name, password } => {
-                match self
-                    .inventory
-                    .create_project_with_password(&name, password.as_deref())
-                {
-                    Ok(_) => {
-                        self.navigator.error = None;
-                        self.clear_navigator_forms();
-                        self.persist_inventory();
-                    }
-                    Err(error) => self.navigator.error = Some(error.to_string()),
-                }
-            }
-            RenameProject(id, name) => match self.inventory.rename_project(id, &name) {
-                Ok(_) => {
-                    self.navigator.error = None;
-                    self.navigator.project_form = None;
-                    self.persist_inventory();
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    if let Some(form) = self.navigator.project_form.as_mut() {
-                        form.error = Some(message);
-                    } else {
-                        self.navigator.error = Some(message);
-                    }
-                }
-            },
-            DeleteProject(id) => match self.inventory.delete_project(id) {
-                Ok(_) => {
-                    self.navigator.error = None;
-                    self.clear_navigator_forms();
-                    self.persist_inventory();
-                }
-                Err(error) => self.navigator.error = Some(error.to_string()),
-            },
-            CreateConnection(draft) => {
-                let Some(project_id) = self.inventory.active_project_id() else {
-                    self.navigator.error =
-                        Some(String::from("Create a project before saving connections."));
-                    return;
-                };
-                match self.inventory.create_connection(project_id, draft) {
-                    Ok(_) => {
-                        self.navigator.error = None;
-                        self.persist_inventory();
-                    }
-                    Err(error) => self.navigator.error = Some(error.to_string()),
-                }
-            }
-            UpdateConnection(id, draft) => match self.inventory.update_connection(id, draft) {
-                Ok(_) => {
-                    self.navigator.error = None;
-                    self.persist_inventory();
-                }
-                Err(error) => self.navigator.error = Some(error.to_string()),
-            },
-            DeleteConnection(id) => match self.inventory.delete_connection(id) {
-                Ok(_) => {
-                    self.navigator.error = None;
-                    self.navigator.connection_delete_dialog = None;
-                    if self
-                        .navigator
-                        .connection_dialog
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.editing == Some(id))
-                    {
-                        self.navigator.connection_dialog = None;
-                    }
-                    self.persist_inventory();
-                }
-                Err(error) => self.navigator.error = Some(error.to_string()),
-            },
         }
     }
 
-    /// Close the inline rename form and all creation/delete dialogs.
-    fn clear_navigator_forms(&mut self) {
-        self.navigator.project_form = None;
-        self.navigator.project_dialog = None;
-        self.navigator.connection_dialog = None;
-        self.navigator.connection_delete_dialog = None;
-        self.navigator.confirm_delete_project = None;
-    }
+    /// No navigator dialogs to clear.
+    #[allow(dead_code)]
+    fn clear_navigator_forms(&mut self) {}
 
-    /// Render the DataGrip-style creation dialogs and apply their results.
-    pub(super) fn render_creation_dialogs(&mut self, ctx: &egui::Context) {
-        let palette = self.settings.palette.clone();
-
-        let editing = self
-            .navigator
-            .connection_dialog
-            .as_ref()
-            .and_then(|d| d.editing);
-        // Connection-type picker: when SSH is chosen, open the SSH connection dialog.
-        let mut outcome = None;
-        if let Some(dialog) = self.navigator.connection_type_dialog.as_mut() {
-            outcome = render_connection_type_dialog(ctx, &palette, dialog);
-        }
-        if let Some(outcome) = outcome {
-            self.navigator.connection_type_dialog = None;
-            if let ConnectionTypeDialogOutcome::Select(conn_type) = outcome {
-                match conn_type {
-                    ConnectionType::Ssh => {
-                        let dialog = ConnectionDialogState::create(&self.navigator.auth);
-                        self.navigator.connection_dialog = Some(dialog);
-                    }
-                    ConnectionType::Docker | ConnectionType::Sftp => {
-                        self.navigator.error = Some(format!(
-                            "{} connections are not implemented yet.",
-                            conn_type.label()
-                        ));
-                    }
-                }
-            }
-        }
-
-        // SSH connection dialog (opened after SSH is chosen in the type picker).
-        let mut outcome = None;
-        if let Some(dialog) = self.navigator.connection_dialog.as_mut() {
-            outcome = render_connection_dialog(ctx, &palette, dialog);
-        }
-        if let Some(outcome) = outcome {
-            self.navigator.connection_dialog = None;
-            if let ConnectionDialogOutcome::Save(draft) = outcome {
-                let action = match editing {
-                    Some(id) => HostsAction::UpdateConnection(id, draft),
-                    None => HostsAction::CreateConnection(draft),
-                };
-                self.handle_hosts_action(ctx, action);
-            }
-        }
-
-        // Delete-connection confirmation dialog.
-        let mut outcome = None;
-        if let Some(dialog) = self.navigator.connection_delete_dialog.as_mut() {
-            outcome = render_connection_delete_dialog(ctx, &palette, dialog);
-        }
-        if let Some(outcome) = outcome {
-            self.navigator.connection_delete_dialog = None;
-            if let ConnectionDeleteDialogOutcome::Delete(id) = outcome {
-                self.handle_hosts_action(ctx, HostsAction::DeleteConnection(id));
-            }
-        }
-
-        // New-project dialog.
-        let mut outcome = None;
-        if let Some(dialog) = self.navigator.project_dialog.as_mut() {
-            outcome = render_project_dialog(ctx, &palette, dialog);
-        }
-        if let Some(outcome) = outcome {
-            self.navigator.project_dialog = None;
-            if let ProjectDialogOutcome::Save { name, password } = outcome {
-                self.handle_hosts_action(ctx, HostsAction::CreateProject { name, password });
-            }
-        }
-    }
+    /// No creation dialogs are rendered from the sidebar anymore; all project
+    /// and connection management happens through the select-project dialog at
+    /// startup or through other entry points.
+    #[allow(dead_code)]
+    fn render_creation_dialogs(&mut self, _ctx: &egui::Context) {}
 
     pub(super) fn show_settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {

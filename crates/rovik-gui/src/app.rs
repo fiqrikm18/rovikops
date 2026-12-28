@@ -24,10 +24,7 @@ use rovik_store::{Inventory, OpenOutcome, Store, Unlocked, UnlockedStore};
 use tokio::runtime::Runtime;
 
 use crate::auth::ResolvedAuth;
-use crate::hosts::{NavigatorState, ProjectDialogState};
-use crate::hosts::{
-    SelectProjectDialogOutcome, SelectProjectDialogState, render_select_project_dialog,
-};
+use crate::hosts::NavigatorState;
 use crate::prompt_dialog::{PendingPrompt, PromptDialogState, PromptQueue};
 use crate::settings_panel::ResetConfirmation;
 use crate::store_unlock::{StoreLock, StoreLockMode, StoreUnlockAction, show_store_unlock_dialog};
@@ -57,8 +54,6 @@ pub(crate) struct RovikApp {
     store_lock: Option<StoreLock>,
     /// Whether the unlock/setup modal is currently on screen.
     store_dialog_open: bool,
-    /// Whether the select-project dialog is currently on screen.
-    show_select_project_dialog: bool,
     store_error: Option<String>,
     tabs: Vec<Tab>,
     active_tab: Option<usize>,
@@ -116,7 +111,6 @@ impl RovikApp {
             store_session: None,
             store_lock: None,
             store_dialog_open: false,
-            show_select_project_dialog: false,
             store_error: None,
             tabs: Vec::new(),
             active_tab: None,
@@ -153,11 +147,6 @@ impl RovikApp {
 
         // If the store is unlocked and auto-open is off, show the select-project
         // dialog first instead of opening the last project.
-        if app.store_session.is_some() && !app.inventory.open_last_project_on_startup() {
-            app.show_select_project_dialog = true;
-            app.navigator.select_project_dialog = Some(SelectProjectDialogState::create());
-        }
-
         if let Some(target) = initial_target {
             let target = target.trim();
             if !target.is_empty() {
@@ -237,66 +226,6 @@ impl RovikApp {
         };
         if let Some(action) = action {
             self.handle_store_unlock_action(action);
-        }
-    }
-
-    /// Render the select-project dialog when the store is unlocked and
-    /// auto-open is off.
-    fn render_select_project_dialog(&mut self, ctx: &egui::Context) {
-        if !self.show_select_project_dialog || self.navigator.select_project_dialog.is_none() {
-            return;
-        }
-        let palette = self.settings.palette.clone();
-        let inventory = &self.inventory;
-        let action = {
-            let dialog = self
-                .navigator
-                .select_project_dialog
-                .as_mut()
-                .expect("dialog checked above");
-            render_select_project_dialog(ctx, &palette, inventory, dialog)
-        };
-        if let Some(action) = action {
-            let password = self
-                .navigator
-                .select_project_dialog
-                .as_ref()
-                .map(|d| d.password.clone());
-            self.navigator.select_project_dialog = None;
-            self.handle_select_project_action(action, password.as_deref());
-        }
-    }
-
-    /// Handle an outcome from the select-project dialog.
-    fn handle_select_project_action(
-        &mut self,
-        action: SelectProjectDialogOutcome,
-        password: Option<&str>,
-    ) {
-        match action {
-            SelectProjectDialogOutcome::Open(id) => {
-                if let Err(error) = self
-                    .inventory
-                    .verify_project_password(id, password.unwrap_or(""))
-                {
-                    self.navigator.error = Some(error.to_string());
-                    // Re-show the dialog with the error.
-                    self.show_select_project_dialog = true;
-                    self.navigator.select_project_dialog = Some(SelectProjectDialogState::create());
-                    return;
-                }
-                if let Err(error) = self.inventory.set_active_project(id) {
-                    self.navigator.error = Some(error.to_string());
-                } else {
-                    self.persist_inventory();
-                }
-            }
-            SelectProjectDialogOutcome::NewProject => {
-                self.navigator.project_dialog = Some(ProjectDialogState::create());
-            }
-            SelectProjectDialogOutcome::Cancel => {
-                self.show_select_project_dialog = false;
-            }
         }
     }
 
@@ -460,8 +389,6 @@ impl eframe::App for RovikApp {
         self.show_settings_window(ctx);
         self.show_prompt_dialog(ctx);
         self.render_store_unlock_dialog(ctx);
-        self.render_select_project_dialog(ctx);
-        self.render_creation_dialogs(ctx);
         #[cfg(not(target_os = "macos"))]
         workspace::show_window_resize_grips(ctx);
 
