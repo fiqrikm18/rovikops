@@ -142,7 +142,6 @@ fn show_connections_section(
     selected_target: Option<&str>,
     action: &mut Option<HostsAction>,
 ) {
-    ui.add_space(space::THREE);
     if locked {
         section_caption(ui, "Connections", palette);
         ui.add_space(space::ONE);
@@ -177,11 +176,6 @@ fn show_connections_section(
             ui.add_space(space::ONE);
             muted_note(ui, palette, "No saved connections in this project.");
             ui.add_space(space::ONE);
-            IconButton::new(Icon::Plus, palette)
-                .size(dim::COMPACT_BUTTON_HEIGHT)
-                .icon_size(dim::ICON_SMALL)
-                .tooltip("Add connection")
-                .show(ui);
         } else {
             ui.add_space(space::ONE);
             for connection in connections {
