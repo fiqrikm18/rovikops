@@ -226,6 +226,23 @@ pub(crate) fn settings_panel(
 
             ui.add_space(space::FOUR);
             hairline(ui, &palette);
+            ui.add_space(space::THREE);
+            section_caption(ui, "Startup", &palette);
+            ui.add_space(space::TWO);
+            if ui
+                .checkbox(
+                    &mut settings.open_last_project_on_startup,
+                    RichText::new("Open last project on startup")
+                        .size(text::BODY)
+                        .color(palette.text_color()),
+                )
+                .changed()
+            {
+                changed = true;
+            }
+
+            ui.add_space(space::FOUR);
+            hairline(ui, &palette);
             ui.add_space(space::FOUR);
             if reset.is_armed() {
                 ui.horizontal(|ui| {

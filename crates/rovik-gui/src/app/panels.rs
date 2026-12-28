@@ -374,7 +374,7 @@ impl RovikApp {
     }
 
     fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
-        use HostsAction::{ConnectSaved, CreateConnection, Hide, UnlockInventory};
+        use HostsAction::{ConnectSaved, Hide, UnlockInventory};
         match action {
             UnlockInventory => {
                 self.store_dialog_open = true;
@@ -391,12 +391,6 @@ impl RovikApp {
                     }
                     Err(error) => self.navigator.error = Some(error),
                 }
-            }
-            CreateConnection => {
-                self.navigator.error = None;
-                // Connection creation is handled by the select-project dialog
-                // at startup. This action is a placeholder for future direct
-                // creation from the sidebar.
             }
             Hide => self.show_navigator = false,
         }

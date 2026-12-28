@@ -153,7 +153,7 @@ impl RovikApp {
 
         // If the store is unlocked and auto-open is off, show the select-project
         // dialog first instead of opening the last project.
-        if app.store_session.is_some() && !app.inventory.open_last_project_on_startup() {
+        if app.store_session.is_some() && !app.settings.open_last_project_on_startup {
             app.show_select_project_dialog = true;
             app.navigator.select_project_dialog = Some(SelectProjectDialogState::create());
         } else if app.store_session.is_some() {

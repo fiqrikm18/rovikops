@@ -19,6 +19,8 @@ pub(crate) struct GuiSettings {
     pub(crate) scrollback: usize,
     pub(crate) cursor_style: CursorStyle,
     pub(crate) cursor_blink: bool,
+    /// Open the last project on startup when true; show select-project dialog when false.
+    pub(crate) open_last_project_on_startup: bool,
 }
 
 impl GuiSettings {
@@ -97,6 +99,7 @@ impl Default for GuiSettings {
             scrollback: 5000,
             cursor_style: CursorStyle::Block,
             cursor_blink: true,
+            open_last_project_on_startup: true,
         }
     }
 }

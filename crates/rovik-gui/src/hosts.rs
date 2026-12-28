@@ -24,8 +24,6 @@ use crate::widgets::{
 pub(crate) enum HostsAction {
     /// Connect using a saved connection record.
     ConnectSaved(u64),
-    /// Create a new connection.
-    CreateConnection,
     /// Hide the navigator panel.
     Hide,
     /// Open the inventory master-password unlock/setup dialog.
@@ -160,13 +158,15 @@ fn show_connections_section(
         return;
     }
 
-    // Header with add connection button
+    // Header with add connection button (icon only)
     ui.horizontal(|ui| {
         section_caption(ui, "Connections", palette);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if button(ui, "Add connection", ButtonKind::Primary, palette, true).clicked() {
-                *action = Some(HostsAction::CreateConnection);
-            }
+            IconButton::new(Icon::Plus, palette)
+                .size(dim::COMPACT_BUTTON_HEIGHT)
+                .icon_size(dim::ICON_SMALL)
+                .tooltip("Add connection")
+                .show(ui);
         });
     });
     ui.add_space(space::ONE);
@@ -177,9 +177,11 @@ fn show_connections_section(
             ui.add_space(space::ONE);
             muted_note(ui, palette, "No saved connections in this project.");
             ui.add_space(space::ONE);
-            if button(ui, "Add connection", ButtonKind::Primary, palette, true).clicked() {
-                *action = Some(HostsAction::CreateConnection);
-            }
+            IconButton::new(Icon::Plus, palette)
+                .size(dim::COMPACT_BUTTON_HEIGHT)
+                .icon_size(dim::ICON_SMALL)
+                .tooltip("Add connection")
+                .show(ui);
         } else {
             ui.add_space(space::ONE);
             for connection in connections {
