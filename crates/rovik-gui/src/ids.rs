@@ -25,6 +25,10 @@ pub(crate) const SETTINGS_WINDOW: &str = "rovik_settings_window";
 pub(crate) const PROMPT_DIALOG: &str = "rovik_prompt_dialog";
 /// Inventory master-password unlock/setup modal id.
 pub(crate) const STORE_UNLOCK_DIALOG: &str = "rovik_store_unlock_dialog";
+/// New/edit connection modal id.
+pub(crate) const CONNECTION_DIALOG: &str = "rovik_connection_dialog";
+/// New project modal id.
+pub(crate) const PROJECT_DIALOG: &str = "rovik_project_dialog";
 /// Theme preset selector id.
 pub(crate) const THEME_PRESET_COMBO: &str = "rovik_theme_preset";
 /// UI color swatch grid id.
@@ -66,6 +70,8 @@ mod tests {
             SETTINGS_WINDOW,
             PROMPT_DIALOG,
             STORE_UNLOCK_DIALOG,
+            CONNECTION_DIALOG,
+            PROJECT_DIALOG,
             THEME_PRESET_COMBO,
             UI_COLORS_GRID,
             ANSI_COLORS_GRID,

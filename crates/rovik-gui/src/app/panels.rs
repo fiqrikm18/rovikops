@@ -7,7 +7,10 @@ use eframe::egui::{
 
 use crate::auth::ResolvedAuth;
 use crate::design::{dim, margin_all, margin_xy, panel, space, text};
-use crate::hosts::{HostsAction, HostsPanel};
+use crate::hosts::{
+    ConnectionDialogOutcome, HostsAction, HostsPanel, ProjectDialogOutcome,
+    render_connection_dialog, render_project_dialog,
+};
 use crate::icons::{Icon, paint_icon};
 use crate::ids;
 use crate::prompt_dialog::PromptOutcome;
@@ -403,30 +406,17 @@ impl RovikApp {
                     self.navigator.error = Some(error.to_string());
                 } else {
                     self.navigator.error = None;
-                    self.navigator.project_form = None;
-                    self.navigator.connection_form = None;
-                    self.navigator.confirm_delete_project = None;
-                    self.navigator.confirm_delete_connection = None;
+                    self.clear_navigator_forms();
                     self.persist_inventory();
                 }
             }
             CreateProject(name) => match self.inventory.create_project(&name) {
                 Ok(_) => {
                     self.navigator.error = None;
-                    self.navigator.project_form = None;
-                    self.navigator.connection_form = None;
-                    self.navigator.confirm_delete_project = None;
-                    self.navigator.confirm_delete_connection = None;
+                    self.clear_navigator_forms();
                     self.persist_inventory();
                 }
-                Err(error) => {
-                    let message = error.to_string();
-                    if let Some(form) = self.navigator.project_form.as_mut() {
-                        form.error = Some(message);
-                    } else {
-                        self.navigator.error = Some(message);
-                    }
-                }
+                Err(error) => self.navigator.error = Some(error.to_string()),
             },
             RenameProject(id, name) => match self.inventory.rename_project(id, &name) {
                 Ok(_) => {
@@ -446,10 +436,7 @@ impl RovikApp {
             DeleteProject(id) => match self.inventory.delete_project(id) {
                 Ok(_) => {
                     self.navigator.error = None;
-                    self.navigator.project_form = None;
-                    self.navigator.connection_form = None;
-                    self.navigator.confirm_delete_project = None;
-                    self.navigator.confirm_delete_connection = None;
+                    self.clear_navigator_forms();
                     self.persist_inventory();
                 }
                 Err(error) => self.navigator.error = Some(error.to_string()),
@@ -463,33 +450,17 @@ impl RovikApp {
                 match self.inventory.create_connection(project_id, draft) {
                     Ok(_) => {
                         self.navigator.error = None;
-                        self.navigator.connection_form = None;
                         self.persist_inventory();
                     }
-                    Err(error) => {
-                        let message = error.to_string();
-                        if let Some(form) = self.navigator.connection_form.as_mut() {
-                            form.error = Some(message);
-                        } else {
-                            self.navigator.error = Some(message);
-                        }
-                    }
+                    Err(error) => self.navigator.error = Some(error.to_string()),
                 }
             }
             UpdateConnection(id, draft) => match self.inventory.update_connection(id, draft) {
                 Ok(_) => {
                     self.navigator.error = None;
-                    self.navigator.connection_form = None;
                     self.persist_inventory();
                 }
-                Err(error) => {
-                    let message = error.to_string();
-                    if let Some(form) = self.navigator.connection_form.as_mut() {
-                        form.error = Some(message);
-                    } else {
-                        self.navigator.error = Some(message);
-                    }
-                }
+                Err(error) => self.navigator.error = Some(error.to_string()),
             },
             DeleteConnection(id) => match self.inventory.delete_connection(id) {
                 Ok(_) => {
@@ -497,16 +468,61 @@ impl RovikApp {
                     self.navigator.confirm_delete_connection = None;
                     if self
                         .navigator
-                        .connection_form
+                        .connection_dialog
                         .as_ref()
-                        .is_some_and(|form| form.editing == Some(id))
+                        .is_some_and(|dialog| dialog.editing == Some(id))
                     {
-                        self.navigator.connection_form = None;
+                        self.navigator.connection_dialog = None;
                     }
                     self.persist_inventory();
                 }
                 Err(error) => self.navigator.error = Some(error.to_string()),
             },
+        }
+    }
+
+    /// Close the inline rename form and both creation dialogs.
+    fn clear_navigator_forms(&mut self) {
+        self.navigator.project_form = None;
+        self.navigator.project_dialog = None;
+        self.navigator.connection_dialog = None;
+        self.navigator.confirm_delete_project = None;
+        self.navigator.confirm_delete_connection = None;
+    }
+
+    /// Render the DataGrip-style creation dialogs and apply their results.
+    pub(super) fn render_creation_dialogs(&mut self, ctx: &egui::Context) {
+        let palette = self.settings.palette.clone();
+
+        let editing = self
+            .navigator
+            .connection_dialog
+            .as_ref()
+            .and_then(|d| d.editing);
+        let mut outcome = None;
+        if let Some(dialog) = self.navigator.connection_dialog.as_mut() {
+            outcome = render_connection_dialog(ctx, &palette, dialog);
+        }
+        if let Some(outcome) = outcome {
+            self.navigator.connection_dialog = None;
+            if let ConnectionDialogOutcome::Save(draft) = outcome {
+                let action = match editing {
+                    Some(id) => HostsAction::UpdateConnection(id, draft),
+                    None => HostsAction::CreateConnection(draft),
+                };
+                self.handle_hosts_action(ctx, action);
+            }
+        }
+
+        let mut outcome = None;
+        if let Some(dialog) = self.navigator.project_dialog.as_mut() {
+            outcome = render_project_dialog(ctx, &palette, dialog);
+        }
+        if let Some(outcome) = outcome {
+            self.navigator.project_dialog = None;
+            if let ProjectDialogOutcome::Save(name) = outcome {
+                self.handle_hosts_action(ctx, HostsAction::CreateProject(name));
+            }
         }
     }
 

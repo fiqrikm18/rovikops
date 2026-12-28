@@ -389,6 +389,7 @@ impl eframe::App for RovikApp {
         self.show_settings_window(ctx);
         self.show_prompt_dialog(ctx);
         self.render_store_unlock_dialog(ctx);
+        self.render_creation_dialogs(ctx);
         #[cfg(not(target_os = "macos"))]
         workspace::show_window_resize_grips(ctx);
 

@@ -262,10 +262,11 @@ panels.
 
 **Navigator island:** below the header, body padding is `8px`. At the top is
 a project selector combo listing all projects; beside it are compact icon
-buttons to create, rename, and delete the active project. Creating or renaming
-opens an inline form with Save/Cancel, and deleting asks for inline
-confirmation noting that the project's saved connections are removed too.
-An inventory read/write error renders as alert-colored text.
+buttons to create, rename, and delete the active project. New project opens a
+DataGrip-style modal dialog with a Name field; rename keeps an inline Save/
+Cancel form; deleting asks for inline confirmation noting that the project's
+saved connections are removed too. An inventory error or lock renders as
+alert-colored text.
 
 The "Quick connect" label sits above a `28px` text input with `bg-base` fill,
 `6px` radius, `1px` border, and an accent focus ring. Its placeholder is
@@ -284,11 +285,12 @@ connecting. Invalid combinations, such as a certificate without a key, render
 an alert-colored error.
 
 Below that, the **Connections** section lists saved connections for the active
-project. The header has a New connection button that opens an inline form for
-name, target, and non-secret authentication metadata (mode plus key and
-certificate paths for public key); each row has connect, edit, and delete
-actions, with delete using inline confirmation. Password and
-keyboard-interactive saved connections never store secrets and prompt on
+project. The header has a New connection button that opens a centered dialog
+with Name, Host, User, Port, and Authentication fields; each row has connect,
+edit (which opens the same dialog prefilled), and delete actions, with delete
+using inline confirmation. New/Edit dialog validation rejects an empty name or
+host, an out-of-range port, and a certificate path without a key path. Password
+and keyboard-interactive saved connections never store secrets and prompt on
 connect. Rows show a status dot (green connected, amber connecting, muted
 idle), are `28px` tall with `4px` radius and `8px` horizontal padding,
 highlight on hover, and use `bg-selected` when their target matches the active
@@ -303,10 +305,16 @@ An empty config list uses muted helper text. Quick connect and SSH config rows
 use the authentication settings currently selected above; saved connections
 use their own saved non-secret authentication mode.
 
-Projects, connections, and the active project persist locally as JSON in
-`inventory.json` under the platform data directory (`APPDATA/Rovik` on Windows,
-`~/Library/Application Support/Rovik` on macOS, `$XDG_DATA_HOME/rovik` or
-`~/.local/share/rovik` on Linux).
+The inventory file is encrypted at rest per
+`docs/superpowers/specs/2026-12-28-encrypted-inventory-store-design.md`: the
+inventory document is sealed with AES-256-GCM under a key held in the OS
+keychain by default, or derived from a master password with Argon2id when the
+keychain is unavailable. When keychain-backed it unlocks transparently;
+otherwise the app opens a master-password setup or unlock dialog on first
+launch. While locked, project and connection management is disabled with an
+"Unlock inventory" action; quick connect, authentication, and SSH config rows
+remain usable because they do not touch the inventory. Lost keys are not
+recovered in this iteration; a lockout is permanent.
 
 **Tab strip** (`40px`): tab pills are `32px` tall with `8px` radius and `12px`
 horizontal padding. The active tab uses `bg-selected`, `text-primary`, a `12px`
@@ -471,10 +479,9 @@ rovik tunnel up db-tunnel
                                  ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │                          rovik-core                              │
-│  - Keychain & Vault (AES-256-GCM / keyring)                      │
 │  - SSH / SFTP Engine (russh / sftp-client)                       │
 │  - Kubernetes Client (kube-rs)                                   │
 │  - Tunnel Daemon (tokio)                                         │
-│  - Project State (~/.config/rovik/projects.json)                 │
+│  - Plaintext keyring stub (no secrets stored yet)                │
 └──────────────────────────────────────────────────────────────────┘
 ```

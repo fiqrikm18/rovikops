@@ -6,8 +6,8 @@
 //! All spacing and sizing follow the design tokens in [`crate::design`].
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Key, Layout, Pos2,
-    Rect, RichText, ScrollArea, Sense, Vec2, WidgetInfo, WidgetType,
+    self, Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Id, Key, Layout,
+    Pos2, Rect, RichText, ScrollArea, Sense, Vec2, WidgetInfo, WidgetType,
 };
 use rovik_store::{AuthMode, Connection, ConnectionAuth, ConnectionDraft, Inventory, Project};
 
@@ -15,10 +15,10 @@ use crate::auth::{AuthDraft, mode_label};
 use crate::design::{dim, margin_all, space, text};
 use crate::icons::Icon;
 use crate::ids;
-use crate::theme::Palette;
+use crate::theme::{Palette, font_semibold};
 use crate::widgets::{
-    ButtonKind, IconButton, button, button_size, paint_dot, paint_focus_ring, section_caption,
-    text_input, text_input_password, tool_window_header,
+    ButtonKind, IconButton, button, button_size, modal_frame, paint_dot, paint_focus_ring,
+    section_caption, text_input, text_input_password, tool_window_header,
 };
 
 /// Action requested by an interaction in the project navigator.
@@ -58,14 +58,6 @@ pub(crate) struct ProjectForm {
 }
 
 impl ProjectForm {
-    fn create() -> Self {
-        Self {
-            editing: None,
-            name: String::new(),
-            error: None,
-        }
-    }
-
     fn rename(project: &Project) -> Self {
         Self {
             editing: Some(project.id),
@@ -75,36 +67,48 @@ impl ProjectForm {
     }
 }
 
-/// Inline create/edit saved-connection form.
-pub(crate) struct ConnectionForm {
+/// DataGrip-style modal state for creating or editing a saved connection.
+///
+/// The structured Host / Port / User fields are composed into the store's
+/// single `target` string on save, so the inventory model is unchanged.
+pub(crate) struct ConnectionDialogState {
     /// `None` creates a new connection; `Some(id)` edits that connection.
     pub(crate) editing: Option<u64>,
     pub(crate) name: String,
-    pub(crate) target: String,
+    pub(crate) host: String,
+    pub(crate) port: String,
+    pub(crate) user: String,
     pub(crate) mode: AuthMode,
     pub(crate) key_path: String,
     pub(crate) cert_path: String,
     pub(crate) error: Option<String>,
+    pub(crate) focus_requested: bool,
 }
 
-impl ConnectionForm {
+impl ConnectionDialogState {
     pub(crate) fn create(prefill: &AuthDraft) -> Self {
         Self {
             editing: None,
             name: String::new(),
-            target: String::new(),
+            host: String::new(),
+            port: String::new(),
+            user: String::new(),
             mode: prefill.mode,
             key_path: prefill.key_path.clone(),
             cert_path: prefill.cert_path.clone(),
             error: None,
+            focus_requested: false,
         }
     }
 
     pub(crate) fn edit(connection: &Connection) -> Self {
+        let parts = decompose_target(&connection.target);
         Self {
             editing: Some(connection.id),
             name: connection.name.clone(),
-            target: connection.target.clone(),
+            host: parts.host,
+            port: parts.port,
+            user: parts.user,
             mode: connection.auth.mode,
             key_path: connection.auth.key_path.clone().unwrap_or_default(),
             cert_path: connection
@@ -113,13 +117,15 @@ impl ConnectionForm {
                 .clone()
                 .unwrap_or_default(),
             error: None,
+            focus_requested: false,
         }
     }
 
+    /// Build the inventory draft, composing the target from the fields.
     pub(crate) fn draft(&self) -> ConnectionDraft {
         ConnectionDraft {
-            name: self.name.clone(),
-            target: self.target.clone(),
+            name: self.name.trim().to_owned(),
+            target: compose_target(&self.user, &self.host, &self.port),
             auth: ConnectionAuth {
                 mode: self.mode,
                 key_path: Some(self.key_path.clone()),
@@ -129,13 +135,366 @@ impl ConnectionForm {
     }
 }
 
+/// The connection dialog's result.
+pub(crate) enum ConnectionDialogOutcome {
+    /// Save with this draft.
+    Save(ConnectionDraft),
+    /// Dismiss without saving.
+    Cancel,
+}
+
+/// Modal state for creating a project. Rename stays inline via [`ProjectForm`].
+pub(crate) struct ProjectDialogState {
+    pub(crate) name: String,
+    pub(crate) error: Option<String>,
+    pub(crate) focus_requested: bool,
+}
+
+impl ProjectDialogState {
+    pub(crate) fn create() -> Self {
+        Self {
+            name: String::new(),
+            error: None,
+            focus_requested: false,
+        }
+    }
+}
+
+/// The project dialog's result.
+pub(crate) enum ProjectDialogOutcome {
+    /// Create a project with this name.
+    Save(String),
+    /// Dismiss without saving.
+    Cancel,
+}
+
+/// A target split into its display fields for the connection dialog.
+struct TargetParts {
+    user: String,
+    host: String,
+    port: String,
+}
+
+/// Compose `user@host:port`, omitting blank parts so SSH config defaults apply.
+fn compose_target(user: &str, host: &str, port: &str) -> String {
+    let user = user.trim();
+    let host = host.trim();
+    let port = port.trim();
+    let mut target = String::new();
+    if !user.is_empty() {
+        target.push_str(user);
+        target.push('@');
+    }
+    target.push_str(host);
+    if !port.is_empty() {
+        target.push(':');
+        target.push_str(port);
+    }
+    target
+}
+
+/// Decompose a saved target into display fields, mirroring the `rovik-ssh`
+/// target grammar including bracketed IPv6. A bare alias lands in `host`.
+fn decompose_target(target: &str) -> TargetParts {
+    let target = target.trim();
+    let (user, destination) = match target.split_once('@') {
+        Some((user, destination)) => (user.to_owned(), destination),
+        None => (String::new(), target),
+    };
+    let (host, port) = if let Some(rest) = destination.strip_prefix('[') {
+        match rest.find(']') {
+            Some(close) => {
+                let host = format!("[{}]", &rest[..close]);
+                let tail = &rest[close + 1..];
+                (host, tail.strip_prefix(':').unwrap_or("").to_owned())
+            }
+            None => (destination.to_owned(), String::new()),
+        }
+    } else {
+        match destination.matches(':').count() {
+            1 => match destination.split_once(':') {
+                Some((host, port)) => (host.to_owned(), port.to_owned()),
+                None => (destination.to_owned(), String::new()),
+            },
+            // No colon, or several (a bare IPv6 literal): all host.
+            _ => (destination.to_owned(), String::new()),
+        }
+    };
+    TargetParts { user, host, port }
+}
+
+/// Validate the connection dialog fields before composing a draft.
+fn connection_dialog_error(dialog: &ConnectionDialogState) -> Option<String> {
+    if dialog.name.trim().is_empty() {
+        return Some(String::from("Name is required."));
+    }
+    if dialog.host.trim().is_empty() {
+        return Some(String::from("Host is required."));
+    }
+    let port = dialog.port.trim();
+    if !port.is_empty() && !matches!(port.parse::<u16>(), Ok(1..=65535)) {
+        return Some(String::from("Port must be a number between 1 and 65535."));
+    }
+    if dialog.mode == AuthMode::PublicKey
+        && !dialog.cert_path.trim().is_empty()
+        && dialog.key_path.trim().is_empty()
+    {
+        return Some(String::from(
+            "Certificate path requires a private key path.",
+        ));
+    }
+    None
+}
+
+/// Render the new/edit connection modal and report the user's action.
+pub(crate) fn render_connection_dialog(
+    ctx: &egui::Context,
+    palette: &Palette,
+    dialog: &mut ConnectionDialogState,
+) -> Option<ConnectionDialogOutcome> {
+    let mut outcome = None;
+    let modal = egui::Modal::new(Id::new(ids::CONNECTION_DIALOG))
+        .frame(modal_frame(palette))
+        .show(ctx, |ui| {
+            ui.set_min_width(dim::DIALOG_MIN_WIDTH);
+            ui.set_max_width(dim::DIALOG_MAX_WIDTH);
+            outcome = connection_dialog_body(ui, palette, dialog);
+        });
+    if modal.should_close() {
+        return Some(ConnectionDialogOutcome::Cancel);
+    }
+    outcome
+}
+
+fn connection_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut ConnectionDialogState,
+) -> Option<ConnectionDialogOutcome> {
+    dialog_title(
+        ui,
+        if dialog.editing.is_some() {
+            "Edit connection"
+        } else {
+            "New connection"
+        },
+        palette.text_color(),
+    );
+    ui.add_space(space::TWO);
+    field_label(ui, "Name", palette);
+    let name_response = text_input(
+        ui,
+        &mut dialog.name,
+        "web-01",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Host", palette);
+    let host_response = text_input(
+        ui,
+        &mut dialog.host,
+        "example.com",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "User", palette);
+    let user_response = text_input(
+        ui,
+        &mut dialog.user,
+        "optional",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Port", palette);
+    let port_response = text_input(
+        ui,
+        &mut dialog.port,
+        "optional",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Authentication", palette);
+    let mut mode = dialog.mode;
+    egui::ComboBox::from_id_salt(ids::CONNECTION_AUTH_COMBO)
+        .selected_text(mode_label(mode))
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            for option in AuthMode::ALL {
+                ui.selectable_value(&mut mode, option, mode_label(option));
+            }
+        });
+    dialog.mode = mode;
+    ui.add_space(space::ONE);
+    match dialog.mode {
+        AuthMode::Auto => {
+            muted_note(
+                ui,
+                palette,
+                "Tries keys, then password and keyboard-interactive prompts.",
+            );
+        }
+        AuthMode::PublicKey => {
+            field_label(ui, "Private key path", palette);
+            text_input(
+                ui,
+                &mut dialog.key_path,
+                "agent / config / default keys",
+                ui.available_width(),
+                palette,
+            );
+            ui.add_space(space::ONE);
+            field_label(ui, "Certificate path (optional)", palette);
+            text_input(
+                ui,
+                &mut dialog.cert_path,
+                "id_ed25519-cert.pub",
+                ui.available_width(),
+                palette,
+            );
+        }
+        AuthMode::Password => {
+            muted_note(
+                ui,
+                palette,
+                "Password is requested when connecting; it is never saved.",
+            );
+        }
+        AuthMode::KeyboardInteractive => {
+            muted_note(
+                ui,
+                palette,
+                "Server prompts open in a dialog while connecting.",
+            );
+        }
+    }
+    if !dialog.focus_requested {
+        name_response.request_focus();
+        dialog.focus_requested = true;
+    }
+    dialog.error = connection_dialog_error(dialog);
+    if let Some(error) = dialog.error.as_ref() {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new(error)
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+    let text_focused = name_response.has_focus()
+        || host_response.has_focus()
+        || user_response.has_focus()
+        || port_response.has_focus();
+    let enter_submit = ui.input(|input| input.key_pressed(Key::Enter)) && text_focused;
+    let can_save = dialog.error.is_none();
+    let draft = dialog.draft();
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let save_clicked = button(ui, "Save", ButtonKind::Primary, palette, can_save).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if (save_clicked || enter_submit) && can_save {
+            action = Some(ConnectionDialogOutcome::Save(draft));
+        }
+        if cancel_clicked {
+            action = Some(ConnectionDialogOutcome::Cancel);
+        }
+    });
+    action
+}
+
+/// Render the new project modal and report the user's action.
+pub(crate) fn render_project_dialog(
+    ctx: &egui::Context,
+    palette: &Palette,
+    dialog: &mut ProjectDialogState,
+) -> Option<ProjectDialogOutcome> {
+    let mut outcome = None;
+    let modal = egui::Modal::new(Id::new(ids::PROJECT_DIALOG))
+        .frame(modal_frame(palette))
+        .show(ctx, |ui| {
+            ui.set_min_width(dim::DIALOG_MIN_WIDTH);
+            outcome = project_dialog_body(ui, palette, dialog);
+        });
+    if modal.should_close() {
+        return Some(ProjectDialogOutcome::Cancel);
+    }
+    outcome
+}
+
+fn project_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut ProjectDialogState,
+) -> Option<ProjectDialogOutcome> {
+    dialog_title(ui, "New project", palette.text_color());
+    ui.add_space(space::TWO);
+    field_label(ui, "Name", palette);
+    let response = text_input(
+        ui,
+        &mut dialog.name,
+        "Project name",
+        ui.available_width(),
+        palette,
+    );
+    if !dialog.focus_requested {
+        response.request_focus();
+        dialog.focus_requested = true;
+    }
+    dialog.error = if dialog.name.trim().is_empty() {
+        Some(String::from("Name is required."))
+    } else {
+        None
+    };
+    if let Some(error) = dialog.error.as_ref() {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new(error)
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+    let can_save = dialog.error.is_none();
+    let enter_submit = ui.input(|input| input.key_pressed(Key::Enter))
+        && (response.has_focus() || response.lost_focus());
+    let name = dialog.name.trim().to_owned();
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let create_clicked = button(ui, "Create", ButtonKind::Primary, palette, can_save).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if (create_clicked || enter_submit) && can_save {
+            action = Some(ProjectDialogOutcome::Save(name));
+        }
+        if cancel_clicked {
+            action = Some(ProjectDialogOutcome::Cancel);
+        }
+    });
+    action
+}
+
+fn dialog_title(ui: &mut egui::Ui, title: &str, color: Color32) {
+    ui.label(
+        RichText::new(title)
+            .font(font_semibold(text::SECTION_TITLE))
+            .color(color),
+    );
+}
+
 /// Navigator UI state owned by the app across frames.
 #[derive(Default)]
 pub(crate) struct NavigatorState {
     pub(crate) quick_connect: String,
     pub(crate) auth: AuthDraft,
+    /// Inline rename form; project creation uses [`Self::project_dialog`].
     pub(crate) project_form: Option<ProjectForm>,
-    pub(crate) connection_form: Option<ConnectionForm>,
+    /// Modal new-project dialog.
+    pub(crate) project_dialog: Option<ProjectDialogState>,
+    /// Modal new/edit-connection dialog.
+    pub(crate) connection_dialog: Option<ConnectionDialogState>,
     pub(crate) confirm_delete_project: Option<u64>,
     pub(crate) confirm_delete_connection: Option<u64>,
     pub(crate) error: Option<String>,
@@ -317,8 +676,9 @@ fn show_project_section(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(space::ONE, 0.0);
         if compact_icon_button(ui, Icon::Plus, "New project", palette).clicked() {
-            state.project_form = Some(ProjectForm::create());
-            state.connection_form = None;
+            state.project_dialog = Some(ProjectDialogState::create());
+            state.project_form = None;
+            state.connection_dialog = None;
             state.confirm_delete_project = None;
             state.confirm_delete_connection = None;
             state.error = None;
@@ -606,134 +966,17 @@ fn show_connections_section(
         section_caption(ui, "Connections", palette);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let can_add =
-                inventory.active_project_id().is_some() && state.connection_form.is_none();
+                inventory.active_project_id().is_some() && state.connection_dialog.is_none();
             if compact_icon_button_enabled(ui, Icon::Plus, "New connection", palette, can_add)
                 .clicked()
             {
-                let form = ConnectionForm::create(&state.auth);
-                state.connection_form = Some(form);
+                let dialog = ConnectionDialogState::create(&state.auth);
+                state.connection_dialog = Some(dialog);
                 state.confirm_delete_connection = None;
                 state.error = None;
             }
         });
     });
-
-    let mut close_connection_form = false;
-    if let Some(form) = state.connection_form.as_mut() {
-        let editing = form.editing;
-        ui.add_space(space::ONE);
-        section_caption(
-            ui,
-            if editing.is_some() {
-                "Edit connection"
-            } else {
-                "New connection"
-            },
-            palette,
-        );
-        ui.add_space(space::ONE);
-        field_label(ui, "Name", palette);
-        let name_response = text_input(ui, &mut form.name, "web-01", ui.available_width(), palette);
-        ui.add_space(space::ONE);
-        field_label(ui, "Target", palette);
-        let target_response = text_input(
-            ui,
-            &mut form.target,
-            "user@host[:port]",
-            ui.available_width(),
-            palette,
-        );
-        ui.add_space(space::ONE);
-        field_label(ui, "Authentication", palette);
-        let mut mode = form.mode;
-        egui::ComboBox::from_id_salt(ids::CONNECTION_AUTH_COMBO)
-            .selected_text(mode_label(mode))
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                for option in AuthMode::ALL {
-                    ui.selectable_value(&mut mode, option, mode_label(option));
-                }
-            });
-        form.mode = mode;
-        ui.add_space(space::ONE);
-        match form.mode {
-            AuthMode::Auto => {
-                muted_note(
-                    ui,
-                    palette,
-                    "Tries keys, then password and keyboard-interactive prompts.",
-                );
-            }
-            AuthMode::PublicKey => {
-                field_label(ui, "Private key path", palette);
-                text_input(
-                    ui,
-                    &mut form.key_path,
-                    "agent / config / default keys",
-                    ui.available_width(),
-                    palette,
-                );
-                ui.add_space(space::ONE);
-                field_label(ui, "Certificate path (optional)", palette);
-                text_input(
-                    ui,
-                    &mut form.cert_path,
-                    "id_ed25519-cert.pub",
-                    ui.available_width(),
-                    palette,
-                );
-            }
-            AuthMode::Password => {
-                muted_note(
-                    ui,
-                    palette,
-                    "Password is requested when connecting; it is never saved.",
-                );
-            }
-            AuthMode::KeyboardInteractive => {
-                muted_note(
-                    ui,
-                    palette,
-                    "Server prompts open in a dialog while connecting.",
-                );
-            }
-        }
-        if let Some(error) = &form.error {
-            ui.add_space(space::ONE);
-            ui.label(
-                RichText::new(error)
-                    .size(text::META)
-                    .color(palette.alert_color()),
-            );
-        }
-        let enter = (name_response.has_focus() || target_response.has_focus())
-            && ui.input(|input| input.key_pressed(Key::Enter));
-        let can_save = !form.name.trim().is_empty() && !form.target.trim().is_empty();
-        let mut submit = false;
-        let mut cancel = false;
-        ui.add_space(space::TWO);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if button(ui, "Save", ButtonKind::Primary, palette, can_save).clicked() {
-                submit = true;
-            }
-            if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
-                cancel = true;
-            }
-        });
-        if submit || (enter && can_save) {
-            let draft = form.draft();
-            *action = Some(match editing {
-                Some(id) => HostsAction::UpdateConnection(id, draft),
-                None => HostsAction::CreateConnection(draft),
-            });
-        }
-        if cancel {
-            close_connection_form = true;
-        }
-    }
-    if close_connection_form {
-        state.connection_form = None;
-    }
 
     if let Some(id) = state.confirm_delete_connection {
         if let Some(connection) = inventory.connection(id) {
@@ -761,7 +1004,7 @@ fn show_connections_section(
     if let Some(project_id) = inventory.active_project_id() {
         let connections = inventory.connections_for(project_id);
         if connections.is_empty()
-            && state.connection_form.is_none()
+            && state.connection_dialog.is_none()
             && state.confirm_delete_connection.is_none()
         {
             ui.add_space(space::ONE);
@@ -797,13 +1040,13 @@ fn show_connections_section(
                         *action = Some(HostsAction::ConnectSaved(connection.id));
                     }
                     ConnectionRowAction::Edit => {
-                        state.connection_form = Some(ConnectionForm::edit(connection));
+                        state.connection_dialog = Some(ConnectionDialogState::edit(connection));
                         state.confirm_delete_connection = None;
                         state.error = None;
                     }
                     ConnectionRowAction::Delete => {
                         state.confirm_delete_connection = Some(connection.id);
-                        state.connection_form = None;
+                        state.connection_dialog = None;
                     }
                     ConnectionRowAction::None => {}
                 }
@@ -1071,5 +1314,108 @@ fn host_row(
     } else {
         response.has_focus()
             && ui.input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Space))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compose_target_omits_blank_parts_and_trims() {
+        assert_eq!(compose_target("", "example.com", ""), "example.com");
+        assert_eq!(
+            compose_target("deploy", "example.com", ""),
+            "deploy@example.com"
+        );
+        assert_eq!(
+            compose_target("", "example.com", "2222"),
+            "example.com:2222"
+        );
+        assert_eq!(
+            compose_target(" deploy ", " example.com ", " 2222 "),
+            "deploy@example.com:2222"
+        );
+    }
+
+    #[test]
+    fn decompose_target_splits_user_host_and_port() {
+        let full = decompose_target("deploy@example.com:2222");
+        assert_eq!(full.user, "deploy");
+        assert_eq!(full.host, "example.com");
+        assert_eq!(full.port, "2222");
+
+        let alias = decompose_target("myhost");
+        assert_eq!(alias.user, "");
+        assert_eq!(alias.host, "myhost");
+        assert_eq!(alias.port, "");
+
+        let host = decompose_target("example.com:22");
+        assert_eq!(host.user, "");
+        assert_eq!(host.host, "example.com");
+        assert_eq!(host.port, "22");
+    }
+
+    #[test]
+    fn decompose_target_handles_bracketed_ipv6() {
+        let bare = decompose_target("[::1]");
+        assert_eq!(bare.host, "[::1]");
+        assert_eq!(bare.port, "");
+
+        let ported = decompose_target("[::1]:2222");
+        assert_eq!(ported.host, "[::1]");
+        assert_eq!(ported.port, "2222");
+
+        let with_user = decompose_target("deploy@[::1]:22");
+        assert_eq!(with_user.user, "deploy");
+        assert_eq!(with_user.host, "[::1]");
+        assert_eq!(with_user.port, "22");
+    }
+
+    #[test]
+    fn compose_and_decompose_round_trip() {
+        for target in [
+            "example.com",
+            "deploy@example.com",
+            "example.com:2222",
+            "deploy@example.com:2222",
+            "[::1]",
+            "[::1]:2222",
+            "deploy@[::1]:22",
+            "myhost",
+        ] {
+            let parts = decompose_target(target);
+            assert_eq!(
+                compose_target(&parts.user, &parts.host, &parts.port),
+                target,
+                "round trip failed for {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn connection_dialog_validation_gates_save() {
+        let mut dialog = ConnectionDialogState::create(&AuthDraft::default());
+        assert!(connection_dialog_error(&dialog).is_some(), "name required");
+        dialog.name = "web-01".into();
+        assert!(connection_dialog_error(&dialog).is_some(), "host required");
+        dialog.host = "example.com".into();
+        assert!(connection_dialog_error(&dialog).is_none());
+
+        dialog.port = "abc".into();
+        assert!(connection_dialog_error(&dialog).is_some(), "port numeric");
+        dialog.port = "0".into();
+        assert!(connection_dialog_error(&dialog).is_some(), "port range");
+        dialog.port = "2222".into();
+        assert!(connection_dialog_error(&dialog).is_none());
+
+        dialog.mode = AuthMode::PublicKey;
+        dialog.cert_path = "id_ecdsa-cert.pub".into();
+        assert!(
+            connection_dialog_error(&dialog).is_some(),
+            "certificate requires a key"
+        );
+        dialog.key_path = "id_ed25519".into();
+        assert!(connection_dialog_error(&dialog).is_none());
     }
 }
