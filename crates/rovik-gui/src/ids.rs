@@ -7,12 +7,8 @@
 pub(crate) const TOOLBAR: &str = "rovik_toolbar";
 /// Drag handle for moving the borderless window (title bar replacement).
 pub(crate) const TOOLBAR_DRAG: &str = "rovik_toolbar_drag";
-/// Resize border: right edge.
-pub(crate) const RESIZE_RIGHT: &str = "rovik_resize_right";
-/// Resize border: bottom edge.
-pub(crate) const RESIZE_BOTTOM: &str = "rovik_resize_bottom";
-/// Resize border: bottom-right corner.
-pub(crate) const RESIZE_CORNER: &str = "rovik_resize_corner";
+/// Outer window resize edge layer id.
+pub(crate) const RESIZE_EDGE: &str = "rovik_resize_edge";
 /// Status bar panel id.
 pub(crate) const STATUS_BAR: &str = "rovik_status";
 /// Left project rail panel id.
@@ -43,6 +39,12 @@ pub(crate) const WORKSPACE_SPLITTER: &str = "workspace_splitter";
 pub(crate) const TAB_CLOSE_SUFFIX: &str = "close";
 /// Navigator host list scroll area id.
 pub(crate) const NAVIGATOR_SCROLL: &str = "rovik_navigator_scroll";
+/// Project selector combo id.
+pub(crate) const PROJECT_SELECTOR: &str = "rovik_project_selector";
+/// Authentication method combo id.
+pub(crate) const AUTH_METHOD_COMBO: &str = "rovik_auth_method";
+/// Connection editor authentication mode combo id.
+pub(crate) const CONNECTION_AUTH_COMBO: &str = "rovik_connection_auth_method";
 /// Settings content scroll area id.
 pub(crate) const SETTINGS_SCROLL: &str = "rovik_settings_scroll";
 
@@ -69,10 +71,11 @@ mod tests {
             WORKSPACE_SPLITTER,
             TAB_CLOSE_SUFFIX,
             NAVIGATOR_SCROLL,
+            PROJECT_SELECTOR,
+            AUTH_METHOD_COMBO,
+            CONNECTION_AUTH_COMBO,
             SETTINGS_SCROLL,
-            RESIZE_RIGHT,
-            RESIZE_BOTTOM,
-            RESIZE_CORNER,
+            RESIZE_EDGE,
         ];
         for (index, id) in all.iter().enumerate() {
             assert!(!id.is_empty(), "id must not be empty");

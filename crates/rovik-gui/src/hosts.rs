@@ -1,31 +1,148 @@
-//! Project navigator: quick connect, SSH config aliases, and header actions.
+//! Project navigator: projects, quick connect, authentication, saved
+//! connections, SSH config aliases, and header actions.
 //!
 //! The panel receives all state explicitly and returns an action instead of
 //! reaching into the app, so it can be rendered and tested in isolation.
 //! All spacing and sizing follow the design tokens in [`crate::design`].
 
 use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Key, Pos2, RichText,
-    ScrollArea, Sense, Vec2, WidgetInfo, WidgetType,
+    self, Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Key, Layout, Pos2,
+    Rect, RichText, ScrollArea, Sense, Vec2, WidgetInfo, WidgetType,
 };
+use rovik_store::{AuthMode, Connection, ConnectionAuth, ConnectionDraft, Inventory, Project};
 
+use crate::auth::{AuthDraft, mode_label};
 use crate::design::{dim, margin_all, space, text};
 use crate::icons::Icon;
 use crate::ids;
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, IconButton, button, button_size, paint_dot, paint_focus_ring, section_caption,
-    text_input, tool_window_header,
+    text_input, text_input_password, tool_window_header,
 };
 
+/// Action requested by an interaction in the project navigator.
 pub(crate) enum HostsAction {
+    /// Connect to a typed quick-connect target or SSH config alias.
     Connect(String),
+    /// Connect using a saved connection record.
+    ConnectSaved(u64),
+    /// Reload `~/.ssh/config`.
     Reload,
+    /// Hide the navigator panel.
     Hide,
+    /// Switch the active project.
+    SelectProject(u64),
+    /// Create a project with this name.
+    CreateProject(String),
+    /// Rename a project.
+    RenameProject(u64, String),
+    /// Delete a project and its saved connections.
+    DeleteProject(u64),
+    /// Create a saved connection in the active project.
+    CreateConnection(ConnectionDraft),
+    /// Update a saved connection.
+    UpdateConnection(u64, ConnectionDraft),
+    /// Delete a saved connection.
+    DeleteConnection(u64),
+}
+
+/// Inline create/rename project form.
+pub(crate) struct ProjectForm {
+    /// `None` creates a new project; `Some(id)` renames that project.
+    pub(crate) editing: Option<u64>,
+    pub(crate) name: String,
+    pub(crate) error: Option<String>,
+}
+
+impl ProjectForm {
+    fn create() -> Self {
+        Self {
+            editing: None,
+            name: String::new(),
+            error: None,
+        }
+    }
+
+    fn rename(project: &Project) -> Self {
+        Self {
+            editing: Some(project.id),
+            name: project.name.clone(),
+            error: None,
+        }
+    }
+}
+
+/// Inline create/edit saved-connection form.
+pub(crate) struct ConnectionForm {
+    /// `None` creates a new connection; `Some(id)` edits that connection.
+    pub(crate) editing: Option<u64>,
+    pub(crate) name: String,
+    pub(crate) target: String,
+    pub(crate) mode: AuthMode,
+    pub(crate) key_path: String,
+    pub(crate) cert_path: String,
+    pub(crate) error: Option<String>,
+}
+
+impl ConnectionForm {
+    pub(crate) fn create(prefill: &AuthDraft) -> Self {
+        Self {
+            editing: None,
+            name: String::new(),
+            target: String::new(),
+            mode: prefill.mode,
+            key_path: prefill.key_path.clone(),
+            cert_path: prefill.cert_path.clone(),
+            error: None,
+        }
+    }
+
+    pub(crate) fn edit(connection: &Connection) -> Self {
+        Self {
+            editing: Some(connection.id),
+            name: connection.name.clone(),
+            target: connection.target.clone(),
+            mode: connection.auth.mode,
+            key_path: connection.auth.key_path.clone().unwrap_or_default(),
+            cert_path: connection
+                .auth
+                .openssh_cert_path
+                .clone()
+                .unwrap_or_default(),
+            error: None,
+        }
+    }
+
+    pub(crate) fn draft(&self) -> ConnectionDraft {
+        ConnectionDraft {
+            name: self.name.clone(),
+            target: self.target.clone(),
+            auth: ConnectionAuth {
+                mode: self.mode,
+                key_path: Some(self.key_path.clone()),
+                openssh_cert_path: Some(self.cert_path.clone()),
+            },
+        }
+    }
+}
+
+/// Navigator UI state owned by the app across frames.
+#[derive(Default)]
+pub(crate) struct NavigatorState {
+    pub(crate) quick_connect: String,
+    pub(crate) auth: AuthDraft,
+    pub(crate) project_form: Option<ProjectForm>,
+    pub(crate) connection_form: Option<ConnectionForm>,
+    pub(crate) confirm_delete_project: Option<u64>,
+    pub(crate) confirm_delete_connection: Option<u64>,
+    pub(crate) error: Option<String>,
 }
 
 pub(crate) struct HostsPanel<'a> {
-    pub(crate) quick_connect: &'a mut String,
+    pub(crate) state: &'a mut NavigatorState,
+    pub(crate) inventory: &'a Inventory,
+    pub(crate) store_error: Option<&'a str>,
     pub(crate) aliases: &'a [String],
     pub(crate) config_error: Option<&'a str>,
     pub(crate) pending_targets: &'a [String],
@@ -37,18 +154,30 @@ pub(crate) struct HostsPanel<'a> {
 
 impl HostsPanel<'_> {
     pub(crate) fn show(self, ui: &mut egui::Ui) -> Option<HostsAction> {
+        let HostsPanel {
+            state,
+            inventory,
+            store_error,
+            aliases,
+            config_error,
+            pending_targets,
+            active_targets,
+            selected_target,
+            focus_quick_connect,
+            palette,
+        } = self;
         let mut action = None;
         let mut reload_clicked = false;
         let mut hide_clicked = false;
-        tool_window_header(ui, "Project", self.palette, |ui| {
-            if IconButton::new(Icon::Hide, self.palette)
+        tool_window_header(ui, "Project", palette, |ui| {
+            if IconButton::new(Icon::Hide, palette)
                 .tooltip("Hide navigator (Ctrl+B)")
                 .show(ui)
                 .clicked()
             {
                 hide_clicked = true;
             }
-            if IconButton::new(Icon::Reload, self.palette)
+            if IconButton::new(Icon::Reload, palette)
                 .tooltip("Reload SSH config")
                 .show(ui)
                 .clicked()
@@ -57,113 +186,784 @@ impl HostsPanel<'_> {
             }
         });
         if hide_clicked {
-            action = Some(HostsAction::Hide);
-        } else if reload_clicked {
-            action = Some(HostsAction::Reload);
+            return Some(HostsAction::Hide);
+        }
+        if reload_clicked {
+            return Some(HostsAction::Reload);
         }
 
         Frame::NONE
             .inner_margin(margin_all(space::TWO))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(
-                    RichText::new("Quick connect")
-                        .size(text::BODY)
-                        .color(self.palette.text_secondary_color()),
-                );
-                ui.add_space(space::ONE);
-                let connect_size = button_size(ui, "Connect");
-                let input_width = (ui.available_width() - connect_size.x - space::TWO)
-                    .max(dim::BUTTON_HEIGHT * 2.0);
-                let mut submit = false;
-                ui.horizontal(|ui| {
-                    let response = text_input(
-                        ui,
-                        self.quick_connect,
-                        "user@host[:port]",
-                        input_width,
-                        self.palette,
-                    );
-                    if self.focus_quick_connect {
-                        response.request_focus();
-                    }
-                    if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-                        submit = true;
-                    }
-                    let target = self.quick_connect.trim().to_owned();
-                    if button(
-                        ui,
-                        "Connect",
-                        ButtonKind::Primary,
-                        self.palette,
-                        !target.is_empty(),
-                    )
-                    .clicked()
-                    {
-                        submit = true;
-                    }
-                });
-                if submit {
-                    let target = self.quick_connect.trim().to_owned();
-                    if !target.is_empty() {
-                        self.quick_connect.clear();
-                        action = Some(HostsAction::Connect(target));
-                    }
-                }
-
-                ui.add_space(space::THREE);
-                section_caption(ui, "SSH config", self.palette);
-                ui.add_space(space::ONE);
-                if let Some(error) = self.config_error {
-                    ui.label(
-                        RichText::new(format!("SSH config error: {error}"))
-                            .size(text::BODY)
-                            .color(self.palette.alert_color()),
-                    );
-                    ui.add_space(space::ONE);
-                }
-
                 ScrollArea::vertical()
                     .id_salt(ids::NAVIGATOR_SCROLL)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = space::ONE;
-                        if self.aliases.is_empty() {
-                            ui.label(
-                                RichText::new(
-                                    "No literal hosts found in SSH config. Use quick connect.",
-                                )
-                                .size(text::BODY)
-                                .color(self.palette.text_muted_color()),
-                            );
-                            return;
-                        }
-                        for alias in self.aliases {
-                            let active = self.active_targets.iter().any(|target| target == alias);
-                            let pending = self.pending_targets.iter().any(|target| target == alias);
-                            let selected = self.selected_target == Some(alias.as_str());
-                            let dot_color = if active {
-                                self.palette.ssh_accent_color()
-                            } else if pending {
-                                self.palette.warn_color()
-                            } else {
-                                self.palette.text_muted_color()
-                            };
-                            let tooltip = if active {
-                                "Connected tab — click to activate"
-                            } else if pending {
-                                "Connecting — click to view"
-                            } else {
-                                "Open a new terminal tab"
-                            };
-                            if host_row(ui, alias, selected, dot_color, tooltip, self.palette) {
-                                action = Some(HostsAction::Connect(alias.clone()));
-                            }
-                        }
+                        ui.set_min_width(ui.available_width());
+                        show_project_section(
+                            ui,
+                            state,
+                            inventory,
+                            palette,
+                            store_error,
+                            &mut action,
+                        );
+                        show_quick_connect(ui, state, palette, focus_quick_connect, &mut action);
+                        show_authentication_section(ui, &mut state.auth, palette);
+                        show_connections_section(
+                            ui,
+                            state,
+                            inventory,
+                            palette,
+                            pending_targets,
+                            active_targets,
+                            selected_target,
+                            &mut action,
+                        );
+                        show_ssh_config_section(
+                            ui,
+                            aliases,
+                            config_error,
+                            palette,
+                            pending_targets,
+                            active_targets,
+                            selected_target,
+                            state.auth.resolve().is_ok(),
+                            &mut action,
+                        );
                     });
             });
 
         action
+    }
+}
+
+fn show_project_section(
+    ui: &mut egui::Ui,
+    state: &mut NavigatorState,
+    inventory: &Inventory,
+    palette: &Palette,
+    store_error: Option<&str>,
+    action: &mut Option<HostsAction>,
+) {
+    if let Some(error) = store_error {
+        ui.label(
+            RichText::new(format!("Inventory error: {error}"))
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+        ui.add_space(space::ONE);
+    }
+
+    let active_project_id = inventory.active_project_id();
+    let active_name = inventory
+        .active_project()
+        .map(|project| project.name.as_str())
+        .unwrap_or("No project");
+    egui::ComboBox::from_id_salt(ids::PROJECT_SELECTOR)
+        .selected_text(active_name)
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            for project in inventory.projects() {
+                if ui
+                    .selectable_label(active_project_id == Some(project.id), &project.name)
+                    .clicked()
+                {
+                    *action = Some(HostsAction::SelectProject(project.id));
+                    ui.close();
+                }
+            }
+        });
+    ui.add_space(space::ONE);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(space::ONE, 0.0);
+        if compact_icon_button(ui, Icon::Plus, "New project", palette).clicked() {
+            state.project_form = Some(ProjectForm::create());
+            state.connection_form = None;
+            state.confirm_delete_project = None;
+            state.confirm_delete_connection = None;
+            state.error = None;
+        }
+        if let Some(project) = inventory.active_project() {
+            if compact_icon_button(ui, Icon::Rename, "Rename project", palette).clicked() {
+                state.project_form = Some(ProjectForm::rename(project));
+                state.confirm_delete_project = None;
+            }
+            if compact_icon_button(ui, Icon::Delete, "Delete project", palette).clicked() {
+                state.confirm_delete_project = Some(project.id);
+                state.project_form = None;
+            }
+        }
+    });
+
+    if let Some(error) = &state.error {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new(error)
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+
+    let mut close_project_form = false;
+    if let Some(form) = state.project_form.as_mut() {
+        let editing = form.editing;
+        let mut submit = false;
+        let mut cancel = false;
+        ui.add_space(space::ONE);
+        section_caption(
+            ui,
+            if editing.is_some() {
+                "Rename project"
+            } else {
+                "New project"
+            },
+            palette,
+        );
+        ui.add_space(space::ONE);
+        let response = text_input(
+            ui,
+            &mut form.name,
+            "Project name",
+            ui.available_width(),
+            palette,
+        );
+        let enter = response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        if let Some(error) = &form.error {
+            ui.add_space(space::ONE);
+            ui.label(
+                RichText::new(error)
+                    .size(text::META)
+                    .color(palette.alert_color()),
+            );
+        }
+        let can_save = !form.name.trim().is_empty();
+        ui.add_space(space::TWO);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if button(
+                ui,
+                if editing.is_some() { "Save" } else { "Create" },
+                ButtonKind::Primary,
+                palette,
+                can_save,
+            )
+            .clicked()
+            {
+                submit = true;
+            }
+            if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
+                cancel = true;
+            }
+        });
+        if submit || (enter && can_save) {
+            let name = form.name.trim().to_owned();
+            *action = Some(match editing {
+                Some(id) => HostsAction::RenameProject(id, name),
+                None => HostsAction::CreateProject(name),
+            });
+        }
+        if cancel {
+            close_project_form = true;
+        }
+    }
+    if close_project_form {
+        state.project_form = None;
+    }
+
+    if let Some(id) = state.confirm_delete_project {
+        if let Some(project) = inventory.project(id) {
+            let prompt = format!(
+                "Delete project \"{}\" and its saved connections?",
+                project.name
+            );
+            ui.add_space(space::ONE);
+            ui.label(
+                RichText::new(prompt)
+                    .size(text::META)
+                    .color(palette.text_secondary_color()),
+            );
+            ui.add_space(space::ONE);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if button(ui, "Delete", ButtonKind::Danger, palette, true).clicked() {
+                    *action = Some(HostsAction::DeleteProject(id));
+                }
+                if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
+                    state.confirm_delete_project = None;
+                }
+            });
+        } else {
+            state.confirm_delete_project = None;
+        }
+    }
+
+    ui.add_space(space::TWO);
+    let width = ui.available_width();
+    let (separator_rect, _) =
+        ui.allocate_exact_size(Vec2::new(width, dim::HAIRLINE), Sense::hover());
+    ui.painter().hline(
+        separator_rect.x_range(),
+        separator_rect.center().y,
+        egui::Stroke::new(dim::HAIRLINE, palette.border_color()),
+    );
+}
+
+fn show_quick_connect(
+    ui: &mut egui::Ui,
+    state: &mut NavigatorState,
+    palette: &Palette,
+    focus_quick_connect: bool,
+    action: &mut Option<HostsAction>,
+) {
+    let auth_valid = state.auth.resolve().is_ok();
+    ui.add_space(space::TWO);
+    ui.label(
+        RichText::new("Quick connect")
+            .size(text::BODY)
+            .color(palette.text_secondary_color()),
+    );
+    ui.add_space(space::ONE);
+    let connect_size = button_size(ui, "Connect");
+    let input_width =
+        (ui.available_width() - connect_size.x - space::TWO).max(dim::BUTTON_HEIGHT * 2.0);
+    let mut submit = false;
+    ui.horizontal(|ui| {
+        let response = text_input(
+            ui,
+            &mut state.quick_connect,
+            "user@host[:port]",
+            input_width,
+            palette,
+        );
+        if focus_quick_connect {
+            response.request_focus();
+        }
+        if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+            submit = true;
+        }
+        let target = state.quick_connect.trim().to_owned();
+        if button(
+            ui,
+            "Connect",
+            ButtonKind::Primary,
+            palette,
+            !target.is_empty() && auth_valid,
+        )
+        .clicked()
+        {
+            submit = true;
+        }
+    });
+    if submit {
+        let target = state.quick_connect.trim().to_owned();
+        if !target.is_empty() && auth_valid {
+            state.quick_connect.clear();
+            *action = Some(HostsAction::Connect(target));
+        }
+    }
+}
+
+fn show_authentication_section(ui: &mut egui::Ui, auth: &mut AuthDraft, palette: &Palette) {
+    ui.add_space(space::THREE);
+    section_caption(ui, "Authentication", palette);
+    ui.add_space(space::ONE);
+    let mut mode = auth.mode;
+    egui::ComboBox::from_id_salt(ids::AUTH_METHOD_COMBO)
+        .selected_text(mode_label(mode))
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            for option in AuthMode::ALL {
+                ui.selectable_value(&mut mode, option, mode_label(option));
+            }
+        });
+    auth.mode = mode;
+    ui.add_space(space::ONE);
+    match auth.mode {
+        AuthMode::Auto => {
+            muted_note(
+                ui,
+                palette,
+                "Tries keys, then password and keyboard-interactive prompts.",
+            );
+        }
+        AuthMode::PublicKey => {
+            field_label(ui, "Private key path", palette);
+            text_input(
+                ui,
+                &mut auth.key_path,
+                "agent / config / default keys",
+                ui.available_width(),
+                palette,
+            );
+            ui.add_space(space::ONE);
+            field_label(ui, "Certificate path (optional)", palette);
+            text_input(
+                ui,
+                &mut auth.cert_path,
+                "id_ed25519-cert.pub",
+                ui.available_width(),
+                palette,
+            );
+            ui.add_space(space::ONE);
+            muted_note(
+                ui,
+                palette,
+                "Blank key uses ssh-agent, SSH config identities, or default keys.",
+            );
+        }
+        AuthMode::Password => {
+            field_label(ui, "Password", palette);
+            text_input_password(
+                ui,
+                &mut auth.password,
+                "Prompt when blank",
+                ui.available_width(),
+                palette,
+            );
+            ui.add_space(space::ONE);
+            muted_note(ui, palette, "Kept in memory only; clears after connecting.");
+        }
+        AuthMode::KeyboardInteractive => {
+            muted_note(
+                ui,
+                palette,
+                "Server prompts open in a dialog while connecting.",
+            );
+        }
+    }
+    if let Err(error) = auth.resolve() {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new(error)
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_connections_section(
+    ui: &mut egui::Ui,
+    state: &mut NavigatorState,
+    inventory: &Inventory,
+    palette: &Palette,
+    pending_targets: &[String],
+    active_targets: &[String],
+    selected_target: Option<&str>,
+    action: &mut Option<HostsAction>,
+) {
+    ui.add_space(space::THREE);
+    ui.horizontal(|ui| {
+        section_caption(ui, "Connections", palette);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let can_add =
+                inventory.active_project_id().is_some() && state.connection_form.is_none();
+            if compact_icon_button_enabled(ui, Icon::Plus, "New connection", palette, can_add)
+                .clicked()
+            {
+                let form = ConnectionForm::create(&state.auth);
+                state.connection_form = Some(form);
+                state.confirm_delete_connection = None;
+                state.error = None;
+            }
+        });
+    });
+
+    let mut close_connection_form = false;
+    if let Some(form) = state.connection_form.as_mut() {
+        let editing = form.editing;
+        ui.add_space(space::ONE);
+        section_caption(
+            ui,
+            if editing.is_some() {
+                "Edit connection"
+            } else {
+                "New connection"
+            },
+            palette,
+        );
+        ui.add_space(space::ONE);
+        field_label(ui, "Name", palette);
+        let name_response = text_input(ui, &mut form.name, "web-01", ui.available_width(), palette);
+        ui.add_space(space::ONE);
+        field_label(ui, "Target", palette);
+        let target_response = text_input(
+            ui,
+            &mut form.target,
+            "user@host[:port]",
+            ui.available_width(),
+            palette,
+        );
+        ui.add_space(space::ONE);
+        field_label(ui, "Authentication", palette);
+        let mut mode = form.mode;
+        egui::ComboBox::from_id_salt(ids::CONNECTION_AUTH_COMBO)
+            .selected_text(mode_label(mode))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for option in AuthMode::ALL {
+                    ui.selectable_value(&mut mode, option, mode_label(option));
+                }
+            });
+        form.mode = mode;
+        ui.add_space(space::ONE);
+        match form.mode {
+            AuthMode::Auto => {
+                muted_note(
+                    ui,
+                    palette,
+                    "Tries keys, then password and keyboard-interactive prompts.",
+                );
+            }
+            AuthMode::PublicKey => {
+                field_label(ui, "Private key path", palette);
+                text_input(
+                    ui,
+                    &mut form.key_path,
+                    "agent / config / default keys",
+                    ui.available_width(),
+                    palette,
+                );
+                ui.add_space(space::ONE);
+                field_label(ui, "Certificate path (optional)", palette);
+                text_input(
+                    ui,
+                    &mut form.cert_path,
+                    "id_ed25519-cert.pub",
+                    ui.available_width(),
+                    palette,
+                );
+            }
+            AuthMode::Password => {
+                muted_note(
+                    ui,
+                    palette,
+                    "Password is requested when connecting; it is never saved.",
+                );
+            }
+            AuthMode::KeyboardInteractive => {
+                muted_note(
+                    ui,
+                    palette,
+                    "Server prompts open in a dialog while connecting.",
+                );
+            }
+        }
+        if let Some(error) = &form.error {
+            ui.add_space(space::ONE);
+            ui.label(
+                RichText::new(error)
+                    .size(text::META)
+                    .color(palette.alert_color()),
+            );
+        }
+        let enter = (name_response.has_focus() || target_response.has_focus())
+            && ui.input(|input| input.key_pressed(Key::Enter));
+        let can_save = !form.name.trim().is_empty() && !form.target.trim().is_empty();
+        let mut submit = false;
+        let mut cancel = false;
+        ui.add_space(space::TWO);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if button(ui, "Save", ButtonKind::Primary, palette, can_save).clicked() {
+                submit = true;
+            }
+            if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
+                cancel = true;
+            }
+        });
+        if submit || (enter && can_save) {
+            let draft = form.draft();
+            *action = Some(match editing {
+                Some(id) => HostsAction::UpdateConnection(id, draft),
+                None => HostsAction::CreateConnection(draft),
+            });
+        }
+        if cancel {
+            close_connection_form = true;
+        }
+    }
+    if close_connection_form {
+        state.connection_form = None;
+    }
+
+    if let Some(id) = state.confirm_delete_connection {
+        if let Some(connection) = inventory.connection(id) {
+            let prompt = format!("Delete saved connection \"{}\"?", connection.name);
+            ui.add_space(space::ONE);
+            ui.label(
+                RichText::new(prompt)
+                    .size(text::META)
+                    .color(palette.text_secondary_color()),
+            );
+            ui.add_space(space::ONE);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if button(ui, "Delete", ButtonKind::Danger, palette, true).clicked() {
+                    *action = Some(HostsAction::DeleteConnection(id));
+                }
+                if button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked() {
+                    state.confirm_delete_connection = None;
+                }
+            });
+        } else {
+            state.confirm_delete_connection = None;
+        }
+    }
+
+    if let Some(project_id) = inventory.active_project_id() {
+        let connections = inventory.connections_for(project_id);
+        if connections.is_empty()
+            && state.connection_form.is_none()
+            && state.confirm_delete_connection.is_none()
+        {
+            ui.add_space(space::ONE);
+            muted_note(ui, palette, "No saved connections in this project.");
+        } else {
+            ui.add_space(space::ONE);
+            for connection in connections {
+                let target = connection.target.as_str();
+                let active = active_targets.iter().any(|item| item == target);
+                let pending = pending_targets.iter().any(|item| item == target);
+                let selected = selected_target == Some(target);
+                let dot_color = if active {
+                    palette.ssh_accent_color()
+                } else if pending {
+                    palette.warn_color()
+                } else {
+                    palette.text_muted_color()
+                };
+                let state_hint = if active {
+                    "Connected — click to open a new tab"
+                } else if pending {
+                    "Connecting — click to view"
+                } else {
+                    "Click to connect"
+                };
+                let tooltip = format!(
+                    "{} · {} — {state_hint}",
+                    connection.target,
+                    mode_label(connection.auth.mode)
+                );
+                match saved_connection_row(ui, connection, selected, dot_color, &tooltip, palette) {
+                    ConnectionRowAction::Connect => {
+                        *action = Some(HostsAction::ConnectSaved(connection.id));
+                    }
+                    ConnectionRowAction::Edit => {
+                        state.connection_form = Some(ConnectionForm::edit(connection));
+                        state.confirm_delete_connection = None;
+                        state.error = None;
+                    }
+                    ConnectionRowAction::Delete => {
+                        state.confirm_delete_connection = Some(connection.id);
+                        state.connection_form = None;
+                    }
+                    ConnectionRowAction::None => {}
+                }
+            }
+        }
+    } else {
+        ui.add_space(space::ONE);
+        muted_note(ui, palette, "Create a project to save connections.");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_ssh_config_section(
+    ui: &mut egui::Ui,
+    aliases: &[String],
+    config_error: Option<&str>,
+    palette: &Palette,
+    pending_targets: &[String],
+    active_targets: &[String],
+    selected_target: Option<&str>,
+    auth_valid: bool,
+    action: &mut Option<HostsAction>,
+) {
+    ui.add_space(space::THREE);
+    section_caption(ui, "SSH config", palette);
+    ui.add_space(space::ONE);
+    if let Some(error) = config_error {
+        ui.label(
+            RichText::new(format!("SSH config error: {error}"))
+                .size(text::BODY)
+                .color(palette.alert_color()),
+        );
+        ui.add_space(space::ONE);
+    }
+    if aliases.is_empty() {
+        muted_note(
+            ui,
+            palette,
+            "No literal hosts found in SSH config. Use quick connect.",
+        );
+        return;
+    }
+    ui.spacing_mut().item_spacing.y = space::ONE;
+    for alias in aliases {
+        let active = active_targets.iter().any(|target| target == alias);
+        let pending = pending_targets.iter().any(|target| target == alias);
+        let selected = selected_target == Some(alias.as_str());
+        let dot_color = if active {
+            palette.ssh_accent_color()
+        } else if pending {
+            palette.warn_color()
+        } else {
+            palette.text_muted_color()
+        };
+        let tooltip = if active {
+            "Connected tab — click to activate"
+        } else if pending {
+            "Connecting — click to view"
+        } else {
+            "Open a new terminal tab"
+        };
+        if host_row(ui, alias, selected, dot_color, tooltip, palette) && auth_valid {
+            *action = Some(HostsAction::Connect(alias.clone()));
+        }
+    }
+}
+
+fn compact_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tooltip: &str,
+    palette: &Palette,
+) -> egui::Response {
+    compact_icon_button_enabled(ui, icon, tooltip, palette, true)
+}
+
+fn compact_icon_button_enabled(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tooltip: &str,
+    palette: &Palette,
+    enabled: bool,
+) -> egui::Response {
+    IconButton::new(icon, palette)
+        .size(dim::COMPACT_BUTTON_HEIGHT)
+        .icon_size(dim::ICON_SMALL)
+        .enabled(enabled)
+        .tooltip(tooltip)
+        .show(ui)
+}
+
+fn field_label(ui: &mut egui::Ui, label: &str, palette: &Palette) {
+    ui.label(
+        RichText::new(label)
+            .size(text::META)
+            .color(palette.text_secondary_color()),
+    );
+}
+
+fn muted_note(ui: &mut egui::Ui, palette: &Palette, note: &str) {
+    ui.label(
+        RichText::new(note)
+            .size(text::META)
+            .color(palette.text_muted_color()),
+    );
+}
+
+enum ConnectionRowAction {
+    None,
+    Connect,
+    Edit,
+    Delete,
+}
+
+fn saved_connection_row(
+    ui: &mut egui::Ui,
+    connection: &Connection,
+    selected: bool,
+    dot_color: Color32,
+    tooltip: &str,
+    palette: &Palette,
+) -> ConnectionRowAction {
+    let width = ui.available_width();
+    let (rect, row_response) =
+        ui.allocate_exact_size(Vec2::new(width, dim::TREE_ROW_HEIGHT), Sense::click());
+    row_response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &connection.name));
+    let hovered = row_response.hovered();
+    let pressed = row_response.is_pointer_button_down_on();
+    let fill = if selected {
+        palette.selected_color()
+    } else if pressed {
+        palette.pressed_color()
+    } else if hovered {
+        palette.hover_color()
+    } else {
+        Color32::TRANSPARENT
+    };
+    let radius = CornerRadius::same(dim::TREE_ROW_RADIUS as u8);
+    let painter = ui.painter_at(rect);
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, radius, fill);
+    }
+    if row_response.has_focus() {
+        paint_focus_ring(ui.painter(), rect, radius, palette);
+    }
+
+    let button_size = dim::COMPACT_BUTTON_HEIGHT;
+    let buttons_width = button_size * 2.0 + space::ONE;
+    let buttons_left = rect.right() - dim::TREE_ROW_PADDING_H - buttons_width;
+    let dot_center = Pos2::new(
+        rect.left() + dim::TREE_ROW_PADDING_H + dim::STATUS_DOT_SIZE * 0.5,
+        rect.center().y,
+    );
+    paint_dot(&painter, dot_center, dot_color);
+    let text_x = rect.left() + dim::TREE_ROW_PADDING_H + dim::STATUS_DOT_SIZE + space::TWO;
+    let clip = Rect::from_min_max(
+        Pos2::new(text_x, rect.top()),
+        Pos2::new((buttons_left - space::ONE).max(text_x), rect.bottom()),
+    );
+    let text_painter = ui.painter_at(clip);
+    let font = FontId::new(text::BODY, FontFamily::Proportional);
+    let galley = text_painter.layout_no_wrap(connection.name.clone(), font, palette.text_color());
+    text_painter.galley(
+        Pos2::new(text_x, rect.center().y - galley.size().y * 0.5),
+        galley,
+        palette.text_color(),
+    );
+
+    let buttons_rect = Rect::from_min_size(
+        Pos2::new(buttons_left, rect.center().y - button_size * 0.5),
+        Vec2::new(buttons_width, button_size),
+    );
+    let mut button_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(buttons_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    button_ui.spacing_mut().item_spacing = Vec2::new(space::ONE, 0.0);
+    let edit_clicked = IconButton::new(Icon::Rename, palette)
+        .size(button_size)
+        .icon_size(dim::ICON_SMALL)
+        .tooltip("Edit connection")
+        .show(&mut button_ui)
+        .clicked();
+    let delete_clicked = IconButton::new(Icon::Delete, palette)
+        .size(button_size)
+        .icon_size(dim::ICON_SMALL)
+        .tooltip("Delete connection")
+        .show(&mut button_ui)
+        .clicked();
+
+    let response = row_response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if delete_clicked {
+        return ConnectionRowAction::Delete;
+    }
+    if edit_clicked {
+        return ConnectionRowAction::Edit;
+    }
+    if response.clicked() {
+        response.request_focus();
+        ConnectionRowAction::Connect
+    } else if response.has_focus()
+        && ui.input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Space))
+    {
+        ConnectionRowAction::Connect
+    } else {
+        ConnectionRowAction::None
     }
 }
 

@@ -30,8 +30,9 @@ Out of scope for now:
 | --- | --- | --- |
 | `rovik-core` | lib | Shared errors, provider contract, and capabilities. No I/O. |
 | `rovik-ssh` | lib | SSH integration: config, host keys, auth, shell, commands, and terminal I/O. |
+| `rovik-store` | lib | Local project and saved-connection inventory: CRUD model, validation, and JSON persistence. |
 | `rovik-cli` | bin (`rovik`) | Argument parsing and output. Calls `rovik-ssh`. |
-| `rovik-gui` | bin (`rovik-gui`) | eframe SSH terminal workspace: hosts sidebar, tabs, terminal, prompts, settings. |
+| `rovik-gui` | bin (`rovik-gui`) | eframe SSH terminal workspace: project/connection navigator, authentication, tabs, terminal, prompts, settings. |
 
 Future integrations get one crate each, such as `rovik-sftp`,
 `rovik-docker`, and `rovik-kubernetes`. Each integration crate depends on
@@ -43,7 +44,10 @@ integration crates (`rovik-ssh`, future `rovik-sftp`, `rovik-docker`,
 way is a design smell. Stop and re-record the decision here instead of
 working around it. The first edges, `rovik-ssh → rovik-core` and
 `rovik-cli → rovik-ssh`, landed with the SSH shell. Each edge lands with
-the first code that uses it, so no dependency ever sits idle.
+the first code that uses it, so no dependency ever sits idle. `rovik-store`
+is a local-state crate owned by the GUI front end rather than a protocol
+integration: `rovik-gui → rovik-store`, and `rovik-store` has no dependency
+on `rovik-core`, `rovik-ssh`, or egui.
 
 ## Planned modules
 
@@ -54,6 +58,9 @@ Modules are listed in the crate docs and land in this order:
 - `rovik-ssh` owns SSH config and target resolution, `known_hosts`,
   authentication, jump chains, interactive shell sessions, and
   non-interactive command execution.
+- `rovik-store` owns project and saved-connection CRUD, the active-project
+  selection, validation, and the JSON inventory file under the platform
+  data directory. The GUI never stores secrets in saved connections.
 - `rovik-cli` subcommands grow as integrations land. It starts with
   the SSH shell and `--command` mode.
 - `rovik-gui` uses domain modules with focused submodules. `design`,
@@ -107,6 +114,8 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-27 | Restyle `rovik-gui` as JetBrains New UI Islands with bundled OFL Inter and JetBrains Mono assets, palette-driven chrome tokens, SVG icons, and shared widget helpers | One token catalog in `design.rs`, shared controls in `widgets.rs`, and SVG line icons in `icons.rs` keep the chrome consistent. Icons are baked with `stroke="#fff"` and tinted via `egui::Image::tint`, rendered through `egui_extras`' SVG loader. Fonts ship as local OFL files so the build works offline. Built-in palettes refresh from their presets on startup so saved settings pick up the new chrome, while custom palettes stay untouched. Design: `docs/superpowers/specs/2026-12-27-jetbrains-new-ui-restyle-design.md`. |
 | 2026-12-27 | Organize `rovik-gui` as domain module folders with crate-facing re-exports | Keeps module roots navigable while grouping cohesive code: app tabs/connections/panels/workspace, terminal state/input/view, theme fonts/palette/style/settings, widget families, and prompt bridge/dialog. Call sites keep using module-root imports and tests stay beside their domain. |
 | 2026-12-28 | Replace the GUI's `vt100` terminal backend with `rio-vt` 0.6 (core features only) | vt100 clears line-wrap flags on every resize and exposes no writable cells, so wrapped text never reflows to a new width. rio-vt is Rio terminal's embeddable core: safe Rust, no rendering or GPU dependencies, reflows wrapped logical lines on primary-screen resize, and gates its platform dependencies per target (`windows-sys`, `libc`, `simdutf`, `web-time`) across the Windows, Linux, and macOS targets the GUI ships to. The default `pty` feature stays off because `rovik-ssh` owns connections. |
+| 2026-12-28 | Add the `rovik-store` crate with JSON persistence using `serde_json` | Project and saved-connection CRUD is application state, not SSH protocol code, so it lives in its own crate instead of growing `rovik-ssh` or the GUI's `hosts` module. Records persist only non-secret metadata (`name`, `target`, auth mode, optional key and certificate paths); passwords, passphrases, and key material never touch disk. `serde_json` was added because the inventory is a small structured local document that must round-trip through a readable file and map failures to typed parse errors; `serde`, `home`, and `thiserror` are already workspace dependencies. The default path follows platform data directories (`APPDATA/Rovik` on Windows, `~/Library/Application Support/Rovik` on macOS, `$XDG_DATA_HOME/rovik` or `~/.local/share/rovik` on Linux). |
+| 2026-12-28 | GUI authentication choices map directly to `rovik-ssh` `ConnectOptions` fields | Auto, public key, password, and keyboard-interactive map to `authenticate_method`, `key_path`/`openssh_cert_path`, and in-memory `password`, while existing modal prompt handlers still supply blank passwords, passphrases, and keyboard-interactive answers. The SSH integration already owns auth ordering and prompts, so the GUI adds only form state and clears in-memory passwords after a connection attempt. |
 
 ## Open questions
 

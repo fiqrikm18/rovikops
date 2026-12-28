@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/rovik-core", "crates/rovik-ssh", "crates/rovik-cli", "crates/rovik-gui"]
+members = [
+    "crates/rovik-core",
+    "crates/rovik-ssh",
+    "crates/rovik-store",
+    "crates/rovik-cli",
+    "crates/rovik-gui",
+]
 resolver = "3"
 
 [workspace.package]
@@ -33,6 +39,7 @@ crossterm = "0.29.0"
 eframe = { version = "0.32.3", features = ["persistence"] }
 egui_extras = { version = "0.32.3", features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # Terminal core with reflow-on-resize. Default features pull the PTY driver,
 # which Rovik does not need (rovik-ssh owns connections), so only the core.
 rio-vt = { version = "0.6", default-features = false }

@@ -5,6 +5,7 @@ use std::time::Duration;
 use eframe::egui;
 use rovik_ssh::{ConnectOptions, ShellChannel, ShellEvent, SshSession};
 
+use crate::auth::ResolvedAuth;
 use crate::prompt_dialog::{PromptBridge, PromptDialogState};
 use crate::terminal::{DEFAULT_COLS, DEFAULT_ROWS, TerminalState};
 
@@ -19,7 +20,7 @@ const TERMINAL_TERM: &str = "xterm-256color";
 pub(super) const MESSAGE_POLL_INTERVAL: Duration = Duration::from_millis(16);
 
 impl RovikApp {
-    pub(super) fn connect_tab(&mut self, ctx: &egui::Context, target: String) {
+    pub(super) fn connect_tab(&mut self, ctx: &egui::Context, target: String, auth: ResolvedAuth) {
         let target = target.trim().to_owned();
         if target.is_empty() {
             return;
@@ -42,10 +43,16 @@ impl RovikApp {
         self.panes.place_new_tab(new_index);
         self.sync_active_tab();
         self.focus_terminal = false;
-        self.spawn_connection(ctx, tab_id, target);
+        self.spawn_connection(ctx, tab_id, target, auth);
     }
 
-    fn spawn_connection(&mut self, ctx: &egui::Context, tab_id: u64, target: String) {
+    fn spawn_connection(
+        &mut self,
+        ctx: &egui::Context,
+        tab_id: u64,
+        target: String,
+        auth: ResolvedAuth,
+    ) {
         let Some(runtime) = &self.runtime else {
             if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
                 tab.status = TabStatus::Failed("async runtime is unavailable".to_owned());
@@ -54,12 +61,18 @@ impl RovikApp {
         };
 
         let bridge = PromptBridge::new(self.prompt_tx.clone(), tab_id, ctx.clone());
+        let ResolvedAuth {
+            authenticate_method,
+            password,
+            key_path,
+            openssh_cert_path,
+        } = auth;
         let options = ConnectOptions {
             target,
-            password: None,
-            key_path: None,
-            openssh_cert_path: None,
-            authenticate_method: None,
+            password,
+            key_path,
+            openssh_cert_path,
+            authenticate_method,
             connect_timeout: Some(CONNECT_TIMEOUT),
             auth_timeout: Some(AUTH_TIMEOUT),
             keepalive_interval: Some(KEEPALIVE_INTERVAL),

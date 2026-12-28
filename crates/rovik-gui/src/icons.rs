@@ -30,6 +30,10 @@ pub(crate) enum Icon {
     Plus,
     /// Dismiss or close.
     Close,
+    /// Rename or edit.
+    Rename,
+    /// Delete or remove.
+    Delete,
     /// Settings gear.
     Settings,
     /// Vault or credentials.
@@ -65,7 +69,7 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon variant, used by geometry tests.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 24] = [
         Self::Project,
         Self::Terminal,
         Self::Host,
@@ -73,6 +77,8 @@ impl Icon {
         Self::ChevronDown,
         Self::Plus,
         Self::Close,
+        Self::Rename,
+        Self::Delete,
         Self::Settings,
         Self::Lock,
         Self::Search,
@@ -100,6 +106,8 @@ impl Icon {
             Self::ChevronDown => "bytes://rovik-icon-chevron-down.svg",
             Self::Plus => "bytes://rovik-icon-plus.svg",
             Self::Close => "bytes://rovik-icon-close.svg",
+            Self::Rename => "bytes://rovik-icon-rename.svg",
+            Self::Delete => "bytes://rovik-icon-delete.svg",
             Self::Settings => "bytes://rovik-icon-settings.svg",
             Self::Lock => "bytes://rovik-icon-lock.svg",
             Self::Search => "bytes://rovik-icon-search.svg",
@@ -148,6 +156,14 @@ impl Icon {
             Self::Close => {
                 // Lucide X
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"##
+            }
+            Self::Rename => {
+                // Lucide Pencil
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>"##
+            }
+            Self::Delete => {
+                // Lucide Trash2
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>"##
             }
             Self::Settings => {
                 // Lucide Settings
@@ -248,7 +264,7 @@ mod tests {
             assert!(!seen.contains(&icon), "duplicate icon {icon:?}");
             seen.push(icon);
         }
-        assert_eq!(seen.len(), 22);
+        assert_eq!(seen.len(), 24);
     }
 
     #[test]

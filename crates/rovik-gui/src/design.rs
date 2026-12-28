@@ -106,6 +106,8 @@ pub mod dim {
     pub const TERMINAL_PADDING: f32 = 12.0;
     /// Invisible grab area around the 1px split divider.
     pub const SPLIT_HANDLE_WIDTH: f32 = 8.0;
+    /// Invisible grab area around the window border.
+    pub const WINDOW_RESIZE_BORDER: f32 = 8.0;
     /// Initial window bounds.
     pub const WINDOW_DEFAULT_WIDTH: f32 = 1200.0;
     pub const WINDOW_DEFAULT_HEIGHT: f32 = 800.0;
@@ -273,6 +275,7 @@ mod tests {
             dim::SCROLLBAR_WIDTH,
             dim::TERMINAL_PADDING,
             dim::SPLIT_HANDLE_WIDTH,
+            dim::WINDOW_RESIZE_BORDER,
             dim::WINDOW_DEFAULT_WIDTH,
             dim::WINDOW_DEFAULT_HEIGHT,
             dim::WINDOW_MIN_WIDTH,

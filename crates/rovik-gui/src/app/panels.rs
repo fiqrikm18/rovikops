@@ -5,6 +5,7 @@ use eframe::egui::{
     StrokeKind, Vec2,
 };
 
+use crate::auth::ResolvedAuth;
 use crate::design::{dim, margin_all, margin_xy, panel, space, text};
 use crate::hosts::{HostsAction, HostsPanel};
 use crate::icons::{Icon, paint_icon};
@@ -32,6 +33,11 @@ struct InspectorInfo {
 impl RovikApp {
     pub(super) fn show_toolbar(&mut self, ctx: &egui::Context) {
         let palette = self.settings.palette.clone();
+        let active_project_name = self
+            .inventory
+            .active_project()
+            .map(|project| project.name.clone())
+            .unwrap_or_else(|| String::from("No project"));
         let _nav_selected = self.show_navigator;
         let toggle_nav = false;
         egui::TopBottomPanel::top(ids::TOOLBAR)
@@ -86,7 +92,7 @@ impl RovikApp {
                                 .color(palette.text_muted_color()),
                         );
                         ui.label(
-                            RichText::new("Default project")
+                            RichText::new(active_project_name.as_str())
                                 .size(text::BODY)
                                 .color(palette.text_secondary_color()),
                         );
@@ -202,6 +208,11 @@ impl RovikApp {
 
     pub(super) fn show_rail_panel(&mut self, ctx: &egui::Context) {
         let palette = self.settings.palette.clone();
+        let active_project_name = self
+            .inventory
+            .active_project()
+            .map(|project| project.name.clone())
+            .unwrap_or_else(|| String::from("No project"));
         let inspector_selected = self.show_inspector;
         let mut toggle_inspector = false;
         let mut open_settings = false;
@@ -214,8 +225,8 @@ impl RovikApp {
                 ui.with_layout(Layout::top_down(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.add_space(space::TWO);
-                    // Active project icon. A real project model lands in
-                    // `rovik-core`; for now the rail shows the default project.
+                    // Active project icon; project management lives in the
+                    // navigator.
                     let (tile_rect, tile_response) =
                         ui.allocate_exact_size(Vec2::splat(panel::RAIL_ICON_SIZE), Sense::hover());
                     let painter = ui.painter();
@@ -233,7 +244,7 @@ impl RovikApp {
                         palette.text_secondary_color(),
                         None,
                     );
-                    tile_response.on_hover_text("Default project");
+                    tile_response.on_hover_text(active_project_name.as_str());
                     ui.add_space(space::TWO);
                     let (separator_rect, _) = ui.allocate_exact_size(
                         Vec2::new(panel::RAIL_ICON_SIZE - space::THREE, dim::HAIRLINE),
@@ -308,42 +319,188 @@ impl RovikApp {
             .map(|tab| tab.target.clone());
         let focus_quick_connect = self.focus_quick_connect;
         self.focus_quick_connect = false;
-        let quick_connect = &mut self.quick_connect;
-        let aliases = &self.aliases;
-        let config_error = self.config_error.as_deref();
-        let mut action = None;
 
-        egui::SidePanel::left(ids::NAVIGATOR)
-            .resizable(true)
-            .default_width(panel::NAV_WIDTH)
-            .width_range(panel::NAV_MIN..=panel::NAV_MAX)
-            .frame(
-                Frame::NONE
-                    .fill(palette.surface_color())
-                    .inner_margin(margin_all(panel::ISLAND_GUTTER)),
-            )
-            .show(ctx, |ui| {
-                island_frame(&palette).show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    action = HostsPanel {
-                        quick_connect,
-                        aliases,
-                        config_error,
-                        pending_targets: &pending_targets,
-                        active_targets: &active_targets,
-                        selected_target: selected_target.as_deref(),
-                        focus_quick_connect,
-                        palette: &palette,
-                    }
-                    .show(ui);
+        let action = {
+            let state = &mut self.navigator;
+            let inventory = &self.inventory;
+            let store_error = self.store_error.as_deref();
+            let aliases = &self.aliases;
+            let config_error = self.config_error.as_deref();
+            let mut action = None;
+            egui::SidePanel::left(ids::NAVIGATOR)
+                .resizable(true)
+                .default_width(panel::NAV_WIDTH)
+                .width_range(panel::NAV_MIN..=panel::NAV_MAX)
+                .frame(
+                    Frame::NONE
+                        .fill(palette.surface_color())
+                        .inner_margin(margin_all(panel::ISLAND_GUTTER)),
+                )
+                .show(ctx, |ui| {
+                    island_frame(&palette).show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        action = HostsPanel {
+                            state,
+                            inventory,
+                            store_error,
+                            aliases,
+                            config_error,
+                            pending_targets: &pending_targets,
+                            active_targets: &active_targets,
+                            selected_target: selected_target.as_deref(),
+                            focus_quick_connect,
+                            palette: &palette,
+                        }
+                        .show(ui);
+                    });
                 });
-            });
+            action
+        };
 
+        if let Some(action) = action {
+            self.handle_hosts_action(ctx, action);
+        }
+    }
+
+    fn handle_hosts_action(&mut self, ctx: &egui::Context, action: HostsAction) {
+        use HostsAction::{
+            Connect, ConnectSaved, CreateConnection, CreateProject, DeleteConnection,
+            DeleteProject, Hide, Reload, RenameProject, SelectProject, UpdateConnection,
+        };
         match action {
-            Some(HostsAction::Connect(target)) => self.connect_tab(ctx, target),
-            Some(HostsAction::Reload) => self.reload_config(),
-            Some(HostsAction::Hide) => self.show_navigator = false,
-            None => {}
+            Connect(target) => match self.navigator.auth.resolve() {
+                Ok(auth) => {
+                    self.navigator.error = None;
+                    self.connect_tab(ctx, target, auth);
+                    self.navigator.auth.clear_password();
+                }
+                Err(error) => self.navigator.error = Some(error),
+            },
+            ConnectSaved(id) => {
+                let Some(connection) = self.inventory.connection(id).cloned() else {
+                    self.navigator.error = Some(format!("Saved connection {id} no longer exists."));
+                    return;
+                };
+                match ResolvedAuth::from_saved(&connection.auth) {
+                    Ok(auth) => {
+                        self.navigator.error = None;
+                        self.connect_tab(ctx, connection.target, auth);
+                        self.navigator.auth.clear_password();
+                    }
+                    Err(error) => self.navigator.error = Some(error),
+                }
+            }
+            Reload => self.reload_config(),
+            Hide => self.show_navigator = false,
+            SelectProject(id) => {
+                if let Err(error) = self.inventory.set_active_project(id) {
+                    self.navigator.error = Some(error.to_string());
+                } else {
+                    self.navigator.error = None;
+                    self.navigator.project_form = None;
+                    self.navigator.connection_form = None;
+                    self.navigator.confirm_delete_project = None;
+                    self.navigator.confirm_delete_connection = None;
+                    self.persist_inventory();
+                }
+            }
+            CreateProject(name) => match self.inventory.create_project(&name) {
+                Ok(_) => {
+                    self.navigator.error = None;
+                    self.navigator.project_form = None;
+                    self.navigator.connection_form = None;
+                    self.navigator.confirm_delete_project = None;
+                    self.navigator.confirm_delete_connection = None;
+                    self.persist_inventory();
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    if let Some(form) = self.navigator.project_form.as_mut() {
+                        form.error = Some(message);
+                    } else {
+                        self.navigator.error = Some(message);
+                    }
+                }
+            },
+            RenameProject(id, name) => match self.inventory.rename_project(id, &name) {
+                Ok(_) => {
+                    self.navigator.error = None;
+                    self.navigator.project_form = None;
+                    self.persist_inventory();
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    if let Some(form) = self.navigator.project_form.as_mut() {
+                        form.error = Some(message);
+                    } else {
+                        self.navigator.error = Some(message);
+                    }
+                }
+            },
+            DeleteProject(id) => match self.inventory.delete_project(id) {
+                Ok(_) => {
+                    self.navigator.error = None;
+                    self.navigator.project_form = None;
+                    self.navigator.connection_form = None;
+                    self.navigator.confirm_delete_project = None;
+                    self.navigator.confirm_delete_connection = None;
+                    self.persist_inventory();
+                }
+                Err(error) => self.navigator.error = Some(error.to_string()),
+            },
+            CreateConnection(draft) => {
+                let Some(project_id) = self.inventory.active_project_id() else {
+                    self.navigator.error =
+                        Some(String::from("Create a project before saving connections."));
+                    return;
+                };
+                match self.inventory.create_connection(project_id, draft) {
+                    Ok(_) => {
+                        self.navigator.error = None;
+                        self.navigator.connection_form = None;
+                        self.persist_inventory();
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        if let Some(form) = self.navigator.connection_form.as_mut() {
+                            form.error = Some(message);
+                        } else {
+                            self.navigator.error = Some(message);
+                        }
+                    }
+                }
+            }
+            UpdateConnection(id, draft) => match self.inventory.update_connection(id, draft) {
+                Ok(_) => {
+                    self.navigator.error = None;
+                    self.navigator.connection_form = None;
+                    self.persist_inventory();
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    if let Some(form) = self.navigator.connection_form.as_mut() {
+                        form.error = Some(message);
+                    } else {
+                        self.navigator.error = Some(message);
+                    }
+                }
+            },
+            DeleteConnection(id) => match self.inventory.delete_connection(id) {
+                Ok(_) => {
+                    self.navigator.error = None;
+                    self.navigator.confirm_delete_connection = None;
+                    if self
+                        .navigator
+                        .connection_form
+                        .as_ref()
+                        .is_some_and(|form| form.editing == Some(id))
+                    {
+                        self.navigator.connection_form = None;
+                    }
+                    self.persist_inventory();
+                }
+                Err(error) => self.navigator.error = Some(error.to_string()),
+            },
         }
     }
 

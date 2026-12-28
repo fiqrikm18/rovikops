@@ -20,8 +20,11 @@ use std::sync::mpsc;
 
 use eframe::egui::{self, Key};
 use rovik_ssh::SshConfig;
+use rovik_store::{Inventory, Store};
 use tokio::runtime::Runtime;
 
+use crate::auth::ResolvedAuth;
+use crate::hosts::NavigatorState;
 use crate::prompt_dialog::{PendingPrompt, PromptDialogState, PromptQueue};
 use crate::settings_panel::ResetConfirmation;
 use crate::theme::{self, GuiSettings};
@@ -42,7 +45,10 @@ pub(crate) struct RovikApp {
     ssh_config: SshConfig,
     aliases: Vec<String>,
     config_error: Option<String>,
-    quick_connect: String,
+    navigator: NavigatorState,
+    inventory: Inventory,
+    store: Option<Store>,
+    store_error: Option<String>,
     focus_quick_connect: bool,
     tabs: Vec<Tab>,
     active_tab: Option<usize>,
@@ -81,6 +87,24 @@ impl RovikApp {
             Err(error) => (SshConfig::default(), Some(error.to_string())),
         };
         let aliases = ssh_config.host_aliases();
+        let (inventory, store, store_error) = match Store::default_path() {
+            Some(path) => {
+                let store = Store::new(path);
+                match store.load() {
+                    Ok(inventory) => (inventory, Some(store), None),
+                    Err(error) => (
+                        Inventory::with_default_project(),
+                        Some(store),
+                        Some(error.to_string()),
+                    ),
+                }
+            }
+            None => (
+                Inventory::with_default_project(),
+                None,
+                Some(String::from("could not determine the local inventory path")),
+            ),
+        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -95,7 +119,10 @@ impl RovikApp {
             ssh_config,
             aliases,
             config_error,
-            quick_connect: String::new(),
+            navigator: NavigatorState::default(),
+            inventory,
+            store,
+            store_error,
             focus_quick_connect: false,
             tabs: Vec::new(),
             active_tab: None,
@@ -119,10 +146,21 @@ impl RovikApp {
         if let Some(target) = initial_target {
             let target = target.trim();
             if !target.is_empty() {
-                app.connect_tab(&ctx, target.to_owned());
+                app.connect_tab(&ctx, target.to_owned(), ResolvedAuth::default());
             }
         }
         app
+    }
+
+    /// Persist the current inventory and surface any write error in the UI.
+    fn persist_inventory(&mut self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        match store.save(&self.inventory) {
+            Ok(()) => self.store_error = None,
+            Err(error) => self.store_error = Some(error.to_string()),
+        }
     }
 
     fn open_settings(&mut self) {
@@ -214,6 +252,8 @@ impl eframe::App for RovikApp {
         }
         self.show_settings_window(ctx);
         self.show_prompt_dialog(ctx);
+        #[cfg(not(target_os = "macos"))]
+        workspace::show_window_resize_grips(ctx);
 
         if self.tabs.iter().any(|tab| tab.channel.is_some()) {
             ctx.request_repaint_after(MESSAGE_POLL_INTERVAL);

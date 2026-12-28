@@ -60,7 +60,7 @@ Global `egui` spacing is derived from the same tokens:
 | **Badge / pill** | `20px` | Fully rounded | `8px` horizontal padding |
 | **Settings window** | `400px` default width, `320px` minimum | `8px` | `16px` margin |
 | **Prompt dialog** | `380px` minimum, `520px` maximum width | `8px` | `16px` padding |
-| **Main window** | `1200x800px` default, `720x480px` minimum | Native frame | No custom OS window chrome |
+| **Main window** | `1200x800px` default, `720x480px` minimum | Square outer corners | Borderless custom chrome on Windows/Linux, native decorated frame on macOS |
 
 Additional line and icon tokens:
 
@@ -195,10 +195,10 @@ font or external image asset is needed beyond the `egui_extras` `svg` feature.
 
 The icon set covers project/folder, terminal, host/server, chevron right and
 down, plus, close, settings, lock, search, split, copy, reload, panel-left,
-panel-right, hide (eye-off), minimize, maximize, restore, dot, spinner, and
-alert. Status dots are painted directly as `8px` circles. Protocol badges are
-painter-drawn pills, not buttons. Tests check that every icon has non-empty SVG
-markup and a unique image-loader URI.
+panel-right, hide (eye-off), minimize, maximize, restore, dot, spinner,
+alert, rename, and delete. Status dots are painted directly as `8px` circles.
+Protocol badges are painter-drawn pills, not buttons. Tests check that every
+icon has non-empty SVG markup and a unique image-loader URI.
 
 ---
 
@@ -236,7 +236,7 @@ placeholder, `[rl]` reload, `[x]` hide or close.
 
 | Column | `egui` Container | Default Width | Min / Max | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Project rail** | `SidePanel::left("rovik_rail")` | `56px` fixed | `56px` | `bg-base`. Top `36x36px` rounded project tile with `bg-panel` fill and subtle border, then a `1px` separator. The inspector button uses a `36x36px` hit area with a `20px` icon. Selected button uses `bg-selected` and `text-primary`; hover uses `bg-hover`. Settings sits at the bottom, followed by a disabled vault placeholder with a tooltip. No add-project button exists because no project model exists. |
+| **1. Project rail** | `SidePanel::left("rovik_rail")` | `56px` fixed | `56px` | `bg-base`. Top `36x36px` rounded project tile with `bg-panel` fill and subtle border, tooltipped with the active project name, then a `1px` separator. The inspector button uses a `36x36px` hit area with a `20px` icon. Selected button uses `bg-selected` and `text-primary`; hover uses `bg-hover`. Settings sits at the bottom, followed by a disabled vault placeholder with a tooltip. Project switching and create/rename/delete live in the navigator island. |
 | **2. Navigator island** | `SidePanel::left("rovik_navigator")` | `240px` | `200px / 360px` | Resizable. `bg-base` panel frame with `4px` gutter around a rounded `bg-panel` island. Header is `40px` titled "Project" with reload and hide action buttons (`28x28px`). Body padding is `8px`. |
 | **3. Central workspace** | `CentralPanel` | Remaining width | `480px` minimum | `bg-base`, flush with the canvas. Contains the `40px` tab strip, the active pane header, and the padded terminal or split workspace. |
 | **4. Inspector island** | `SidePanel::right("rovik_inspector")` | `260px` | `220px / 380px` | Resizable. Same island treatment as the navigator. Header is `40px` titled "Inspector" with a hide action. Body padding is `12px`. |
@@ -244,27 +244,69 @@ placeholder, `[rl]` reload, `[x]` hide or close.
 **Top toolbar** (`40px`, `bg-base`, no border): left sidebar toggle (`28px`
 icon button, `bg-selected` while the navigator is open) that shows or hides the
 navigator (`Ctrl+B`), then the project widget with a `20px` project icon,
-"Rovik" in `13px` semibold, a muted separator, and "Default project" in `12px`
-secondary text with a chevron icon. Right side has a `28px` settings icon
-button that opens the settings window.
+"Rovik" in `13px` semibold, a muted separator, the active project's name in
+`12px` secondary text with a chevron icon. Right side has a `28px` settings
+icon button that opens the settings window.
 
 On Windows and Linux the window is borderless (`with_decorations(false)`) and
 the toolbar acts as the native OS title bar: dragging an empty strip moves the
 window (`ViewportCommand::StartDrag`), double-clicking it maximizes/restores,
 and the right edge carries custom minimize/maximize/restore/close buttons.
 macOS keeps its native decorated titlebar, so those controls are hidden there.
+The window always starts as a normal resizable `1200x800` window: stale
+persisted maximize/fullscreen or non-resizable entries are ignored, and the
+borderless window exposes `8px` foreground resize hit areas on all four edges
+and corners (skipped while maximized or fullscreen). Each edge is its own
+area so the rest of the window remains clickable through to the terminal and
+panels.
 
-**Navigator island:** below the header, body padding is `8px`. The "Quick
-connect" label sits above a `28px` text input with `bg-base` fill, `6px`
-radius, `1px` border, and an accent focus ring. Its placeholder is
+**Navigator island:** below the header, body padding is `8px`. At the top is
+a project selector combo listing all projects; beside it are compact icon
+buttons to create, rename, and delete the active project. Creating or renaming
+opens an inline form with Save/Cancel, and deleting asks for inline
+confirmation noting that the project's saved connections are removed too.
+An inventory read/write error renders as alert-colored text.
+
+The "Quick connect" label sits above a `28px` text input with `bg-base` fill,
+`6px` radius, `1px` border, and an accent focus ring. Its placeholder is
 `user@host[:port]`. A primary accent Connect button sizes to its label and is
-disabled while the field is empty. Enter in the field submits. Below a `SSH
-CONFIG` caption in `11px` muted uppercase text, host rows are `28px` tall with
-`4px` radius and `8px` horizontal padding. Each row shows a status dot (green
-connected, amber connecting, muted idle), the alias in `12px` text, a hover
-tooltip, `bg-hover` on hover, and `bg-selected` when the row matches the active
-tab target. Config errors render as alert-colored text. An empty config list
-uses muted helper text.
+disabled while the field is empty or authentication settings are invalid. Enter
+in the field submits. Below it, the **Authentication** section has a combo in
+this order: Auto, Public key, Password, Keyboard-interactive. Auto shows a
+note that keys, password, and keyboard-interactive prompts are tried in order.
+Public key shows a private key path field (placeholder `agent / config /
+default keys`) and an optional OpenSSH certificate path field; a blank key
+falls back to ssh-agent, SSH config identities, and default keys. Password
+shows a masked input whose blank value falls back to the modal password prompt
+and notes that the password stays in memory and clears after connecting.
+Keyboard-interactive notes that server prompts open in a dialog while
+connecting. Invalid combinations, such as a certificate without a key, render
+an alert-colored error.
+
+Below that, the **Connections** section lists saved connections for the active
+project. The header has a New connection button that opens an inline form for
+name, target, and non-secret authentication metadata (mode plus key and
+certificate paths for public key); each row has connect, edit, and delete
+actions, with delete using inline confirmation. Password and
+keyboard-interactive saved connections never store secrets and prompt on
+connect. Rows show a status dot (green connected, amber connecting, muted
+idle), are `28px` tall with `4px` radius and `8px` horizontal padding,
+highlight on hover, and use `bg-selected` when their target matches the active
+tab. Empty projects show muted helper text.
+
+Finally, the `SSH CONFIG` caption uses `11px` muted uppercase text. Host rows
+are `28px` tall with `4px` radius and `8px` horizontal padding. Each row shows
+a status dot (green connected, amber connecting, muted idle), the alias in
+`12px` text, a hover tooltip, `bg-hover` on hover, and `bg-selected` when the
+row matches the active tab target. Config errors render as alert-colored text.
+An empty config list uses muted helper text. Quick connect and SSH config rows
+use the authentication settings currently selected above; saved connections
+use their own saved non-secret authentication mode.
+
+Projects, connections, and the active project persist locally as JSON in
+`inventory.json` under the platform data directory (`APPDATA/Rovik` on Windows,
+`~/Library/Application Support/Rovik` on macOS, `$XDG_DATA_HOME/rovik` or
+`~/.local/share/rovik` on Linux).
 
 **Tab strip** (`40px`): tab pills are `32px` tall with `8px` radius and `12px`
 horizontal padding. The active tab uses `bg-selected`, `text-primary`, a `12px`
@@ -370,7 +412,9 @@ queue, worker bridge, and SSH handshake behavior are unchanged.
 4. **Destructive actions:** settings reset opens an inline confirmation with
    Cancel left and red Confirm right. Prompt confirmations for trusting an
    unknown host key use a red destructive button and a neutral Reject button.
-   Cancelling returns without mutating state.
+   Deleting a project (including its saved connections) or a saved connection
+   in the navigator also uses an inline confirmation with Cancel and a red
+   Delete button. Cancelling returns without mutating state.
 
 ---
 

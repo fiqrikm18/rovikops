@@ -80,6 +80,127 @@ struct PaneRenderCtx<'a> {
     draw_focus_ring: bool,
 }
 
+/// Register outer-edge resize grips for the borderless window.
+///
+/// The grips sit on a foreground layer over the full window so they win
+/// hit-testing over the terminal and panels below, and cover every edge
+/// and corner instead of only the central panel's right and bottom sides.
+/// macOS uses its native decorated frame and does not call this.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn show_window_resize_grips(ctx: &egui::Context) {
+    let screen = ctx.input(|input| input.screen_rect());
+    if screen.width() <= 0.0 || screen.height() <= 0.0 {
+        return;
+    }
+    let viewport = ctx.input(|input| input.viewport().clone());
+    if viewport.maximized.unwrap_or(false) || viewport.fullscreen.unwrap_or(false) {
+        return;
+    }
+
+    let border = dim::WINDOW_RESIZE_BORDER;
+    if screen.width() <= border * 2.0 || screen.height() <= border * 2.0 {
+        return;
+    }
+    let left = screen.left();
+    let right = screen.right();
+    let top = screen.top();
+    let bottom = screen.bottom();
+    let zones = [
+        (
+            "north_west",
+            Rect::from_min_max(Pos2::new(left, top), Pos2::new(left + border, top + border)),
+            ResizeDirection::NorthWest,
+            CursorIcon::ResizeNorthWest,
+        ),
+        (
+            "north_east",
+            Rect::from_min_max(
+                Pos2::new(right - border, top),
+                Pos2::new(right, top + border),
+            ),
+            ResizeDirection::NorthEast,
+            CursorIcon::ResizeNorthEast,
+        ),
+        (
+            "south_west",
+            Rect::from_min_max(
+                Pos2::new(left, bottom - border),
+                Pos2::new(left + border, bottom),
+            ),
+            ResizeDirection::SouthWest,
+            CursorIcon::ResizeSouthWest,
+        ),
+        (
+            "south_east",
+            Rect::from_min_max(
+                Pos2::new(right - border, bottom - border),
+                Pos2::new(right, bottom),
+            ),
+            ResizeDirection::SouthEast,
+            CursorIcon::ResizeSouthEast,
+        ),
+        (
+            "north",
+            Rect::from_min_max(
+                Pos2::new(left + border, top),
+                Pos2::new(right - border, top + border),
+            ),
+            ResizeDirection::North,
+            CursorIcon::ResizeNorth,
+        ),
+        (
+            "south",
+            Rect::from_min_max(
+                Pos2::new(left + border, bottom - border),
+                Pos2::new(right - border, bottom),
+            ),
+            ResizeDirection::South,
+            CursorIcon::ResizeSouth,
+        ),
+        (
+            "west",
+            Rect::from_min_max(
+                Pos2::new(left, top + border),
+                Pos2::new(left + border, bottom - border),
+            ),
+            ResizeDirection::West,
+            CursorIcon::ResizeWest,
+        ),
+        (
+            "east",
+            Rect::from_min_max(
+                Pos2::new(right - border, top + border),
+                Pos2::new(right, bottom - border),
+            ),
+            ResizeDirection::East,
+            CursorIcon::ResizeEast,
+        ),
+    ];
+    // One area per edge or corner keeps the rest of the window transparent
+    // to pointer input; a single full-window overlay would block every click.
+    for (tag, rect, direction, cursor) in zones {
+        egui::Area::new(egui::Id::new((ids::RESIZE_EDGE, tag)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .movable(false)
+            .interactable(false)
+            .show(ctx, |ui| {
+                ui.set_min_size(rect.size());
+                let response = ui.interact(
+                    rect,
+                    egui::Id::new((ids::RESIZE_EDGE, tag, "zone")),
+                    Sense::click_and_drag(),
+                );
+                let pressed =
+                    response.hovered() && ui.input(|input| input.pointer.primary_pressed());
+                if response.drag_started() || pressed {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+                }
+                response.on_hover_cursor(cursor);
+            });
+    }
+}
+
 impl RovikApp {
     /// Split the focused pane tmux-style: the pane keeps its tab, a new empty
     /// pane appears beside or below it, and focus moves to the new pane.
@@ -289,56 +410,6 @@ impl RovikApp {
                 if let Some(leaf) = close_pane {
                     self.close_pane_leaf(leaf);
                 }
-
-                // ---- Window resize grips ----
-                // Registered last so they win hit-testing over the terminal
-                // that fills this panel; otherwise the terminal swallows the
-                // edge drag and the borderless window cannot be resized.
-                let border = 6.0;
-                let right_rect = Rect::from_min_size(
-                    Pos2::new(panel_rect.right() - border, panel_rect.top()),
-                    Vec2::new(border, panel_rect.height()),
-                );
-                let right_response =
-                    ui.interact(right_rect, egui::Id::new(ids::RESIZE_RIGHT), Sense::drag());
-                if right_response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                        ResizeDirection::East,
-                    ));
-                }
-                right_response.on_hover_cursor(CursorIcon::ResizeHorizontal);
-
-                let bottom_rect = Rect::from_min_size(
-                    Pos2::new(panel_rect.left(), panel_rect.bottom() - border),
-                    Vec2::new(panel_rect.width(), border),
-                );
-                let bottom_response = ui.interact(
-                    bottom_rect,
-                    egui::Id::new(ids::RESIZE_BOTTOM),
-                    Sense::drag(),
-                );
-                if bottom_response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                        ResizeDirection::South,
-                    ));
-                }
-                bottom_response.on_hover_cursor(CursorIcon::ResizeVertical);
-
-                let corner_rect = Rect::from_min_size(
-                    Pos2::new(panel_rect.right() - border, panel_rect.bottom() - border),
-                    Vec2::splat(border),
-                );
-                let corner_response = ui.interact(
-                    corner_rect,
-                    egui::Id::new(ids::RESIZE_CORNER),
-                    Sense::drag(),
-                );
-                if corner_response.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                        ResizeDirection::SouthEast,
-                    ));
-                }
-                corner_response.on_hover_cursor(CursorIcon::ResizeSouthEast);
             });
 
         // Right-click context menu on the workspace area. Open state is
@@ -884,4 +955,138 @@ fn show_connecting(ui: &mut Ui, target: &str, palette: &Palette) {
         galley,
         color,
     );
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use eframe::egui::{
+        self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Sense, ViewportId,
+        ViewportInfo,
+    };
+
+    use super::{ResizeDirection, show_window_resize_grips};
+
+    const SCREEN: Rect = Rect {
+        min: Pos2::ZERO,
+        max: Pos2::new(1200.0, 800.0),
+    };
+
+    fn input_at(pos: Pos2, pressed: bool, maximized: bool) -> RawInput {
+        let mut events = vec![Event::PointerMoved(pos)];
+        if pressed {
+            events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let mut input = RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            ..Default::default()
+        };
+        if maximized {
+            input.viewports.insert(
+                ViewportId::ROOT,
+                ViewportInfo {
+                    maximized: Some(true),
+                    ..Default::default()
+                },
+            );
+        }
+        input
+    }
+
+    fn resize_commands(pos: Pos2, maximized: bool) -> Vec<ResizeDirection> {
+        let ctx = egui::Context::default();
+        // The first frame is the Area sizing pass and the next registers
+        // interactive widgets for hit-testing on the frame after it.
+        for _ in 0..2 {
+            drop(ctx.run(input_at(pos, false, maximized), |ctx| {
+                show_window_resize_grips(ctx);
+            }));
+        }
+        let output = ctx.run(input_at(pos, true, maximized), |ctx| {
+            show_window_resize_grips(ctx);
+        });
+        output
+            .viewport_output
+            .values()
+            .flat_map(|viewport| viewport.commands.iter())
+            .filter_map(|command| match command {
+                egui::ViewportCommand::BeginResize(direction) => Some(*direction),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn outer_edges_and_corners_start_window_resizing() {
+        let cases = [
+            (Pos2::new(600.0, 2.0), ResizeDirection::North),
+            (Pos2::new(600.0, 798.0), ResizeDirection::South),
+            (Pos2::new(1198.0, 400.0), ResizeDirection::East),
+            (Pos2::new(2.0, 400.0), ResizeDirection::West),
+            (Pos2::new(1198.0, 2.0), ResizeDirection::NorthEast),
+            (Pos2::new(1198.0, 798.0), ResizeDirection::SouthEast),
+            (Pos2::new(2.0, 2.0), ResizeDirection::NorthWest),
+            (Pos2::new(2.0, 798.0), ResizeDirection::SouthWest),
+        ];
+        for (pos, expected) in cases {
+            assert_eq!(resize_commands(pos, false), vec![expected], "at {pos:?}");
+        }
+    }
+
+    #[test]
+    fn interior_pointer_and_maximized_windows_do_not_resize() {
+        assert!(resize_commands(Pos2::new(600.0, 400.0), false).is_empty());
+        assert!(resize_commands(Pos2::new(2.0, 400.0), true).is_empty());
+    }
+
+    #[test]
+    fn resize_overlay_does_not_block_interior_clicks() {
+        let ctx = egui::Context::default();
+        let mut clicked = false;
+        let target = Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(80.0, 40.0));
+        let pos = target.center();
+        let input = |pressed: bool| {
+            let mut events = vec![Event::PointerMoved(pos)];
+            if pressed {
+                events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                });
+                events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            RawInput {
+                screen_rect: Some(SCREEN),
+                events,
+                ..Default::default()
+            }
+        };
+        for frame in 0..4 {
+            clicked = false;
+            drop(ctx.run(input(frame >= 2), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.interact(target, egui::Id::new("underlay"), Sense::click());
+                    if response.clicked() {
+                        clicked = true;
+                    }
+                });
+                show_window_resize_grips(ctx);
+            }));
+        }
+        assert!(
+            clicked,
+            "interaction should reach widgets under the overlay"
+        );
+    }
 }
