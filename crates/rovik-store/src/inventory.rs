@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::{Error, Result, crypto};
 
 /// Name given to the first project created when no inventory file exists yet.
 pub const DEFAULT_PROJECT_NAME: &str = "Default project";
@@ -92,6 +92,11 @@ pub struct Project {
     pub id: u64,
     /// Display name.
     pub name: String,
+    /// Optional Argon2id password hash protecting the project.
+    ///
+    /// When `Some`, the project cannot be opened without supplying the
+    /// correct password. Stored as `<base64(salt)>.<base64(derived_key)>`.
+    pub password_hash: Option<String>,
 }
 
 /// A saved SSH connection owned by one project.
@@ -119,6 +124,10 @@ pub struct Inventory {
     active_project: Option<u64>,
     next_project_id: u64,
     next_connection_id: u64,
+    /// When true, the last opened project is opened automatically on startup.
+    open_last_project_on_startup: bool,
+    /// Id of the most recently opened project, for startup restore.
+    last_opened_project_id: Option<u64>,
 }
 
 impl Default for Inventory {
@@ -129,6 +138,8 @@ impl Default for Inventory {
             active_project: None,
             next_project_id: 1,
             next_connection_id: 1,
+            open_last_project_on_startup: true,
+            last_opened_project_id: None,
         }
     }
 }
@@ -140,11 +151,14 @@ impl Inventory {
             projects: vec![Project {
                 id: 1,
                 name: String::from(DEFAULT_PROJECT_NAME),
+                password_hash: None,
             }],
             connections: Vec::new(),
             active_project: Some(1),
             next_project_id: 2,
             next_connection_id: 1,
+            open_last_project_on_startup: true,
+            last_opened_project_id: Some(1),
         }
     }
 
@@ -184,26 +198,83 @@ impl Inventory {
             .find(|connection| connection.id == id)
     }
 
-    /// Select an existing project as active.
+    /// Select an existing project as active and record it as last opened.
     pub fn set_active_project(&mut self, id: u64) -> Result<()> {
         if self.project(id).is_none() {
             return Err(Error::ProjectNotFound(id));
         }
         self.active_project = Some(id);
+        self.last_opened_project_id = Some(id);
         Ok(())
     }
 
-    /// Create a project and make it active.
-    pub fn create_project(&mut self, name: &str) -> Result<Project> {
+    /// Create a project with an optional password and make it active.
+    pub fn create_project_with_password(
+        &mut self,
+        name: &str,
+        password: Option<&str>,
+    ) -> Result<Project> {
         let name = validate_required("project name", name)?;
+        let password_hash = match password {
+            Some(password) if !password.is_empty() => {
+                Some(crypto::hash_password(password.as_bytes())?)
+            }
+            _ => None,
+        };
         let project = Project {
             id: self.next_project_id,
             name,
+            password_hash,
         };
         self.next_project_id += 1;
         self.projects.push(project.clone());
         self.active_project = Some(project.id);
+        self.last_opened_project_id = Some(project.id);
         Ok(project)
+    }
+
+    /// Set or clear the password for an existing project.
+    pub fn set_project_password(&mut self, id: u64, password: Option<&str>) -> Result<Project> {
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id == id)
+            .ok_or(Error::ProjectNotFound(id))?;
+        project.password_hash = match password {
+            Some(password) if !password.is_empty() => {
+                Some(crypto::hash_password(password.as_bytes())?)
+            }
+            _ => None,
+        };
+        Ok(project.clone())
+    }
+
+    /// Verify a password against a project's stored hash.
+    ///
+    /// Returns `Ok(true)` when the project has no password or the password
+    /// matches; `Ok(false)` when the project has a password and it does not
+    /// match.
+    pub fn verify_project_password(&self, id: u64, password: &str) -> Result<bool> {
+        let project = self.project(id).ok_or(Error::ProjectNotFound(id))?;
+        match &project.password_hash {
+            None => Ok(true),
+            Some(hash) => crypto::verify_password(password.as_bytes(), hash),
+        }
+    }
+
+    /// Whether the last opened project is opened automatically on startup.
+    pub fn open_last_project_on_startup(&self) -> bool {
+        self.open_last_project_on_startup
+    }
+
+    /// Set whether the last opened project is opened automatically on startup.
+    pub fn set_open_last_project_on_startup(&mut self, enabled: bool) {
+        self.open_last_project_on_startup = enabled;
+    }
+
+    /// Id of the most recently opened project, for startup restore.
+    pub fn last_opened_project_id(&self) -> Option<u64> {
+        self.last_opened_project_id
     }
 
     /// Rename an existing project.
@@ -330,7 +401,7 @@ mod tests {
     fn project_crud_tracks_active_project_and_cascades_delete() {
         let mut inventory = Inventory::with_default_project();
         let staging = inventory
-            .create_project("  Staging  ")
+            .create_project_with_password("  Staging  ", None)
             .expect("project creates");
         assert_eq!(staging.name, "Staging");
         assert_eq!(inventory.active_project_id(), Some(staging.id));
@@ -378,8 +449,12 @@ mod tests {
     #[test]
     fn deleting_the_active_project_selects_the_first_remaining() {
         let mut inventory = Inventory::with_default_project();
-        let second = inventory.create_project("Second").expect("project creates");
-        inventory.create_project("Third").expect("project creates");
+        let second = inventory
+            .create_project_with_password("Second", None)
+            .expect("project creates");
+        inventory
+            .create_project_with_password("Third", None)
+            .expect("project creates");
         inventory
             .set_active_project(second.id)
             .expect("project exists");
@@ -394,8 +469,12 @@ mod tests {
     #[test]
     fn connection_crud_validates_and_keeps_projects_isolated() {
         let mut inventory = Inventory::with_default_project();
-        let second = inventory.create_project("Second").expect("project creates");
-        let first = inventory.create_project("First").expect("project creates");
+        let second = inventory
+            .create_project_with_password("Second", None)
+            .expect("project creates");
+        let first = inventory
+            .create_project_with_password("First", None)
+            .expect("project creates");
 
         assert!(matches!(
             inventory.create_connection(999, draft("web", "host", ConnectionAuth::default())),
@@ -528,5 +607,106 @@ mod tests {
         assert_eq!(password.auth.mode, AuthMode::Password);
         assert_eq!(password.auth.key_path, None);
         assert_eq!(password.auth.openssh_cert_path, None);
+    }
+
+    #[test]
+    fn create_project_with_password_hashes_and_stores() {
+        let mut inventory = Inventory::with_default_project();
+        let project = inventory
+            .create_project_with_password("Secret", Some("hunter2"))
+            .expect("project creates");
+        assert_eq!(project.name, "Secret");
+        assert!(project.password_hash.is_some());
+        let hash = project.password_hash.unwrap();
+        assert!(hash.contains('.'));
+        // The plaintext password must not be stored.
+        assert!(!hash.contains("hunter2"));
+    }
+
+    #[test]
+    fn create_project_without_password_has_no_hash() {
+        let mut inventory = Inventory::with_default_project();
+        let project = inventory
+            .create_project_with_password("Open", None)
+            .expect("project creates");
+        assert_eq!(project.password_hash, None);
+    }
+
+    #[test]
+    fn set_project_password_and_verify() {
+        let mut inventory = Inventory::with_default_project();
+        let project = inventory
+            .create_project_with_password("Vault", None)
+            .expect("project creates");
+        assert!(project.password_hash.is_none());
+
+        inventory
+            .set_project_password(project.id, Some("secret"))
+            .expect("password sets");
+        let updated = inventory.project(project.id).expect("project exists");
+        assert!(updated.password_hash.is_some());
+        assert!(
+            inventory
+                .verify_project_password(project.id, "secret")
+                .expect("verify"),
+            "correct password should verify"
+        );
+        assert!(
+            !inventory
+                .verify_project_password(project.id, "wrong")
+                .expect("verify"),
+            "wrong password should not verify"
+        );
+    }
+
+    #[test]
+    fn clear_project_password_removes_hash() {
+        let mut inventory = Inventory::with_default_project();
+        let project = inventory
+            .create_project_with_password("Vault", Some("secret"))
+            .expect("project creates");
+        assert!(project.password_hash.is_some());
+
+        inventory
+            .set_project_password(project.id, None)
+            .expect("password clears");
+        let updated = inventory.project(project.id).expect("project exists");
+        assert_eq!(updated.password_hash, None);
+        assert!(
+            inventory
+                .verify_project_password(project.id, "anything")
+                .expect("verify"),
+            "no password means any password verifies"
+        );
+    }
+
+    #[test]
+    fn verify_project_password_nonexistent_project_errors() {
+        let inventory = Inventory::with_default_project();
+        assert!(matches!(
+            inventory.verify_project_password(999, "x"),
+            Err(Error::ProjectNotFound(999))
+        ));
+    }
+
+    #[test]
+    fn open_last_project_startup_toggle() {
+        let mut inventory = Inventory::with_default_project();
+        assert!(inventory.open_last_project_on_startup());
+        inventory.set_open_last_project_on_startup(false);
+        assert!(!inventory.open_last_project_on_startup());
+    }
+
+    #[test]
+    fn last_opened_project_tracked_on_activate() {
+        let mut inventory = Inventory::with_default_project();
+        assert_eq!(inventory.last_opened_project_id(), Some(1));
+        let second = inventory
+            .create_project_with_password("Second", None)
+            .expect("project creates");
+        inventory
+            .set_active_project(second.id)
+            .expect("project activates");
+        assert_eq!(inventory.last_opened_project_id(), Some(second.id));
     }
 }

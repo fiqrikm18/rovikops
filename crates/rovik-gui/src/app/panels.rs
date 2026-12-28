@@ -8,8 +8,9 @@ use eframe::egui::{
 use crate::auth::ResolvedAuth;
 use crate::design::{dim, margin_all, margin_xy, panel, space, text};
 use crate::hosts::{
-    ConnectionDialogOutcome, HostsAction, HostsPanel, ProjectDialogOutcome,
-    render_connection_dialog, render_project_dialog,
+    ConnectionDialogOutcome, ConnectionDialogState, ConnectionType, ConnectionTypeDialogOutcome,
+    HostsAction, HostsPanel, ProjectDialogOutcome, render_connection_dialog,
+    render_connection_type_dialog, render_project_dialog,
 };
 use crate::icons::{Icon, paint_icon};
 use crate::ids;
@@ -410,14 +411,19 @@ impl RovikApp {
                     self.persist_inventory();
                 }
             }
-            CreateProject(name) => match self.inventory.create_project(&name) {
-                Ok(_) => {
-                    self.navigator.error = None;
-                    self.clear_navigator_forms();
-                    self.persist_inventory();
+            CreateProject { name, password } => {
+                match self
+                    .inventory
+                    .create_project_with_password(&name, password.as_deref())
+                {
+                    Ok(_) => {
+                        self.navigator.error = None;
+                        self.clear_navigator_forms();
+                        self.persist_inventory();
+                    }
+                    Err(error) => self.navigator.error = Some(error.to_string()),
                 }
-                Err(error) => self.navigator.error = Some(error.to_string()),
-            },
+            }
             RenameProject(id, name) => match self.inventory.rename_project(id, &name) {
                 Ok(_) => {
                     self.navigator.error = None;
@@ -499,6 +505,30 @@ impl RovikApp {
             .connection_dialog
             .as_ref()
             .and_then(|d| d.editing);
+        // Connection-type picker: when SSH is chosen, open the SSH connection dialog.
+        let mut outcome = None;
+        if let Some(dialog) = self.navigator.connection_type_dialog.as_mut() {
+            outcome = render_connection_type_dialog(ctx, &palette, dialog);
+        }
+        if let Some(outcome) = outcome {
+            self.navigator.connection_type_dialog = None;
+            if let ConnectionTypeDialogOutcome::Select(conn_type) = outcome {
+                match conn_type {
+                    ConnectionType::Ssh => {
+                        let dialog = ConnectionDialogState::create(&self.navigator.auth);
+                        self.navigator.connection_dialog = Some(dialog);
+                    }
+                    ConnectionType::Docker | ConnectionType::Sftp => {
+                        self.navigator.error = Some(format!(
+                            "{} connections are not implemented yet.",
+                            conn_type.label()
+                        ));
+                    }
+                }
+            }
+        }
+
+        // SSH connection dialog (opened after SSH is chosen in the type picker).
         let mut outcome = None;
         if let Some(dialog) = self.navigator.connection_dialog.as_mut() {
             outcome = render_connection_dialog(ctx, &palette, dialog);
@@ -514,14 +544,15 @@ impl RovikApp {
             }
         }
 
+        // New-project dialog.
         let mut outcome = None;
         if let Some(dialog) = self.navigator.project_dialog.as_mut() {
             outcome = render_project_dialog(ctx, &palette, dialog);
         }
         if let Some(outcome) = outcome {
             self.navigator.project_dialog = None;
-            if let ProjectDialogOutcome::Save(name) = outcome {
-                self.handle_hosts_action(ctx, HostsAction::CreateProject(name));
+            if let ProjectDialogOutcome::Save { name, password } = outcome {
+                self.handle_hosts_action(ctx, HostsAction::CreateProject { name, password });
             }
         }
     }

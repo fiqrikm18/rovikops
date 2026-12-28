@@ -35,8 +35,11 @@ pub(crate) enum HostsAction {
     UnlockInventory,
     /// Switch the active project.
     SelectProject(u64),
-    /// Create a project with this name.
-    CreateProject(String),
+    /// Create a project with this name and optional password.
+    CreateProject {
+        name: String,
+        password: Option<String>,
+    },
     /// Rename a project.
     RenameProject(u64, String),
     /// Delete a project and its saved connections.
@@ -47,6 +50,57 @@ pub(crate) enum HostsAction {
     UpdateConnection(u64, ConnectionDraft),
     /// Delete a saved connection.
     DeleteConnection(u64),
+}
+
+/// Type of connection to create. Only SSH is implemented; Docker and SFTP
+/// are listed as placeholders for future integrations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConnectionType {
+    Ssh,
+    Docker,
+    Sftp,
+}
+
+impl ConnectionType {
+    /// Every connection type in display order.
+    pub const ALL: [Self; 3] = [Self::Ssh, Self::Docker, Self::Sftp];
+
+    /// Human-readable label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ssh => "SSH",
+            Self::Docker => "Docker",
+            Self::Sftp => "SFTP",
+        }
+    }
+
+    /// Whether this type is implemented and can be created.
+    pub fn is_available(self) -> bool {
+        matches!(self, Self::Ssh)
+    }
+}
+
+/// State for the connection-type picker dialog.
+pub(crate) struct ConnectionTypeDialogState {
+    pub(crate) selected: ConnectionType,
+    pub(crate) error: Option<String>,
+}
+
+impl ConnectionTypeDialogState {
+    pub(crate) fn create() -> Self {
+        Self {
+            selected: ConnectionType::Ssh,
+            error: None,
+        }
+    }
+}
+
+/// Outcome of the connection-type picker dialog.
+pub(crate) enum ConnectionTypeDialogOutcome {
+    /// Create a connection of this type.
+    Select(ConnectionType),
+    /// Dismiss without creating.
+    Cancel,
 }
 
 /// Inline create/rename project form.
@@ -146,6 +200,8 @@ pub(crate) enum ConnectionDialogOutcome {
 /// Modal state for creating a project. Rename stays inline via [`ProjectForm`].
 pub(crate) struct ProjectDialogState {
     pub(crate) name: String,
+    pub(crate) password: String,
+    pub(crate) confirm_password: String,
     pub(crate) error: Option<String>,
     pub(crate) focus_requested: bool,
 }
@@ -154,6 +210,8 @@ impl ProjectDialogState {
     pub(crate) fn create() -> Self {
         Self {
             name: String::new(),
+            password: String::new(),
+            confirm_password: String::new(),
             error: None,
             focus_requested: false,
         }
@@ -162,9 +220,41 @@ impl ProjectDialogState {
 
 /// The project dialog's result.
 pub(crate) enum ProjectDialogOutcome {
-    /// Create a project with this name.
-    Save(String),
+    /// Create a project with this name and optional password.
+    Save {
+        name: String,
+        password: Option<String>,
+    },
     /// Dismiss without saving.
+    Cancel,
+}
+
+/// State for the select-project dialog shown at startup.
+pub(crate) struct SelectProjectDialogState {
+    pub(crate) selected_project: Option<u64>,
+    pub(crate) password: String,
+    pub(crate) error: Option<String>,
+    pub(crate) focus_requested: bool,
+}
+
+impl SelectProjectDialogState {
+    pub(crate) fn create() -> Self {
+        Self {
+            selected_project: None,
+            password: String::new(),
+            error: None,
+            focus_requested: false,
+        }
+    }
+}
+
+/// Outcome of the select-project dialog.
+pub(crate) enum SelectProjectDialogOutcome {
+    /// Open the selected project.
+    Open(u64),
+    /// Create a new project.
+    NewProject,
+    /// Dismiss and stay on the empty workspace.
     Cancel,
 }
 
@@ -433,7 +523,7 @@ fn project_dialog_body(
     dialog_title(ui, "New project", palette.text_color());
     ui.add_space(space::TWO);
     field_label(ui, "Name", palette);
-    let response = text_input(
+    let name_response = text_input(
         ui,
         &mut dialog.name,
         "Project name",
@@ -441,11 +531,39 @@ fn project_dialog_body(
         palette,
     );
     if !dialog.focus_requested {
-        response.request_focus();
+        name_response.request_focus();
         dialog.focus_requested = true;
+    }
+    ui.add_space(space::ONE);
+    field_label(ui, "Password (optional)", palette);
+    let password_response = text_input_password(
+        ui,
+        &mut dialog.password,
+        "Leave empty for no password",
+        ui.available_width(),
+        palette,
+    );
+    ui.add_space(space::ONE);
+    field_label(ui, "Confirm password", palette);
+    let confirm_response = text_input_password(
+        ui,
+        &mut dialog.confirm_password,
+        "Confirm",
+        ui.available_width(),
+        palette,
+    );
+    if !dialog.confirm_password.is_empty() && dialog.password != dialog.confirm_password {
+        ui.add_space(space::ONE);
+        ui.label(
+            RichText::new("Passwords do not match.")
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
     }
     dialog.error = if dialog.name.trim().is_empty() {
         Some(String::from("Name is required."))
+    } else if !dialog.confirm_password.is_empty() && dialog.password != dialog.confirm_password {
+        Some(String::from("Passwords do not match."))
     } else {
         None
     };
@@ -458,19 +576,211 @@ fn project_dialog_body(
         );
     }
     let can_save = dialog.error.is_none();
-    let enter_submit = ui.input(|input| input.key_pressed(Key::Enter))
-        && (response.has_focus() || response.lost_focus());
+    let text_focused =
+        name_response.has_focus() || password_response.has_focus() || confirm_response.has_focus();
+    let enter_submit = ui.input(|input| input.key_pressed(Key::Enter)) && text_focused;
     let name = dialog.name.trim().to_owned();
+    let password = if dialog.password.trim().is_empty() {
+        None
+    } else {
+        Some(dialog.password.trim().to_owned())
+    };
     ui.add_space(space::FOUR);
     let mut action = None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let create_clicked = button(ui, "Create", ButtonKind::Primary, palette, can_save).clicked();
         let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
         if (create_clicked || enter_submit) && can_save {
-            action = Some(ProjectDialogOutcome::Save(name));
+            action = Some(ProjectDialogOutcome::Save { name, password });
         }
         if cancel_clicked {
             action = Some(ProjectDialogOutcome::Cancel);
+        }
+    });
+    action
+}
+
+/// Render the connection-type picker dialog and report the user's choice.
+pub(crate) fn render_connection_type_dialog(
+    ctx: &egui::Context,
+    palette: &Palette,
+    dialog: &mut ConnectionTypeDialogState,
+) -> Option<ConnectionTypeDialogOutcome> {
+    let mut outcome = None;
+    let modal = egui::Modal::new(Id::new(ids::CONNECTION_DIALOG))
+        .frame(modal_frame(palette))
+        .show(ctx, |ui| {
+            ui.set_min_width(dim::DIALOG_MIN_WIDTH);
+            ui.set_max_width(dim::DIALOG_MAX_WIDTH);
+            outcome = connection_type_dialog_body(ui, palette, dialog);
+        });
+    if modal.should_close() {
+        return Some(ConnectionTypeDialogOutcome::Cancel);
+    }
+    outcome
+}
+
+fn connection_type_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    dialog: &mut ConnectionTypeDialogState,
+) -> Option<ConnectionTypeDialogOutcome> {
+    dialog_title(ui, "New connection", palette.text_color());
+    ui.add_space(space::TWO);
+    dialog_body(
+        ui,
+        palette,
+        "Choose the kind of connection to create. Only SSH is available now; \
+         Docker and SFTP are planned for future releases.",
+    );
+    ui.add_space(space::THREE);
+    for conn_type in ConnectionType::ALL {
+        let selected = dialog.selected == conn_type;
+        let available = conn_type.is_available();
+        let response = ui.selectable_label(
+            selected,
+            RichText::new(conn_type.label())
+                .size(text::BODY)
+                .color(if available {
+                    palette.text_color()
+                } else {
+                    palette.text_muted_color()
+                }),
+        );
+        if response.clicked() && available {
+            dialog.selected = conn_type;
+        }
+        if !available {
+            response.on_hover_text("Coming soon");
+        }
+    }
+    ui.add_space(space::ONE);
+    if let Some(error) = dialog.error.as_ref() {
+        ui.label(
+            RichText::new(error)
+                .size(text::META)
+                .color(palette.alert_color()),
+        );
+    }
+    let can_select = ConnectionType::ALL
+        .iter()
+        .any(|t| *t == dialog.selected && t.is_available());
+    ui.add_space(space::FOUR);
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let select_clicked =
+            button(ui, "Select", ButtonKind::Primary, palette, can_select).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if select_clicked && can_select {
+            action = Some(ConnectionTypeDialogOutcome::Select(dialog.selected));
+        }
+        if cancel_clicked {
+            action = Some(ConnectionTypeDialogOutcome::Cancel);
+        }
+    });
+    action
+}
+
+/// Render the select-project dialog shown at startup.
+pub(crate) fn render_select_project_dialog(
+    ctx: &egui::Context,
+    palette: &Palette,
+    inventory: &Inventory,
+    dialog: &mut SelectProjectDialogState,
+) -> Option<SelectProjectDialogOutcome> {
+    let mut outcome = None;
+    let modal = egui::Modal::new(Id::new(ids::PROJECT_DIALOG))
+        .frame(modal_frame(palette))
+        .show(ctx, |ui| {
+            ui.set_min_width(dim::DIALOG_MIN_WIDTH);
+            ui.set_max_width(dim::DIALOG_MAX_WIDTH);
+            outcome = select_project_dialog_body(ui, palette, inventory, dialog);
+        });
+    if modal.should_close() {
+        return Some(SelectProjectDialogOutcome::Cancel);
+    }
+    outcome
+}
+
+fn select_project_dialog_body(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    inventory: &Inventory,
+    dialog: &mut SelectProjectDialogState,
+) -> Option<SelectProjectDialogOutcome> {
+    dialog_title(ui, "Select project", palette.text_color());
+    ui.add_space(space::TWO);
+    dialog_body(
+        ui,
+        palette,
+        "Choose a project to open. Locked projects require a password.",
+    );
+    ui.add_space(space::THREE);
+    for project in inventory.projects() {
+        let locked = project.password_hash.is_some();
+        let selected = dialog.selected_project == Some(project.id);
+        ui.horizontal(|ui| {
+            let radio = ui.radio(selected, project.name.as_str());
+            if radio.clicked() {
+                dialog.selected_project = Some(project.id);
+            }
+            if locked {
+                ui.label(RichText::new("🔒").size(text::BODY));
+            }
+        });
+        if selected && locked {
+            ui.add_space(space::ONE);
+            let password_response = text_input_password(
+                ui,
+                &mut dialog.password,
+                "Project password",
+                ui.available_width(),
+                palette,
+            );
+            if !dialog.focus_requested {
+                password_response.request_focus();
+                dialog.focus_requested = true;
+            }
+            if let Some(error) = dialog.error.as_ref() {
+                ui.label(
+                    RichText::new(error)
+                        .size(text::META)
+                        .color(palette.alert_color()),
+                );
+            }
+        }
+    }
+    ui.add_space(space::FOUR);
+    let can_open = dialog.selected_project.is_some()
+        && match dialog.selected_project {
+            Some(id) => {
+                let locked = inventory
+                    .project(id)
+                    .map(|p| p.password_hash.is_some())
+                    .unwrap_or(false);
+                if locked {
+                    !dialog.password.is_empty()
+                } else {
+                    true
+                }
+            }
+            None => false,
+        };
+    let mut action = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let open_clicked = button(ui, "Open", ButtonKind::Primary, palette, can_open).clicked();
+        let new_clicked = button(ui, "New project", ButtonKind::Secondary, palette, true).clicked();
+        let cancel_clicked = button(ui, "Cancel", ButtonKind::Secondary, palette, true).clicked();
+        if open_clicked && can_open {
+            action = Some(SelectProjectDialogOutcome::Open(
+                dialog.selected_project.expect("checked above"),
+            ));
+        }
+        if new_clicked {
+            action = Some(SelectProjectDialogOutcome::NewProject);
+        }
+        if cancel_clicked {
+            action = Some(SelectProjectDialogOutcome::Cancel);
         }
     });
     action
@@ -495,6 +805,10 @@ pub(crate) struct NavigatorState {
     pub(crate) project_dialog: Option<ProjectDialogState>,
     /// Modal new/edit-connection dialog.
     pub(crate) connection_dialog: Option<ConnectionDialogState>,
+    /// Modal connection-type picker dialog.
+    pub(crate) connection_type_dialog: Option<ConnectionTypeDialogState>,
+    /// Modal select-project dialog shown at startup.
+    pub(crate) select_project_dialog: Option<SelectProjectDialogState>,
     pub(crate) confirm_delete_project: Option<u64>,
     pub(crate) confirm_delete_connection: Option<u64>,
     pub(crate) error: Option<String>,
@@ -758,7 +1072,10 @@ fn show_project_section(
             let name = form.name.trim().to_owned();
             *action = Some(match editing {
                 Some(id) => HostsAction::RenameProject(id, name),
-                None => HostsAction::CreateProject(name),
+                None => HostsAction::CreateProject {
+                    name,
+                    password: None,
+                },
             });
         }
         if cancel {
@@ -965,13 +1282,14 @@ fn show_connections_section(
     ui.horizontal(|ui| {
         section_caption(ui, "Connections", palette);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let can_add =
-                inventory.active_project_id().is_some() && state.connection_dialog.is_none();
+            let can_add = inventory.active_project_id().is_some()
+                && state.connection_dialog.is_none()
+                && state.connection_type_dialog.is_none();
             if compact_icon_button_enabled(ui, Icon::Plus, "New connection", palette, can_add)
                 .clicked()
             {
-                let dialog = ConnectionDialogState::create(&state.auth);
-                state.connection_dialog = Some(dialog);
+                let dialog = ConnectionTypeDialogState::create();
+                state.connection_type_dialog = Some(dialog);
                 state.confirm_delete_connection = None;
                 state.error = None;
             }
@@ -1005,6 +1323,7 @@ fn show_connections_section(
         let connections = inventory.connections_for(project_id);
         if connections.is_empty()
             && state.connection_dialog.is_none()
+            && state.connection_type_dialog.is_none()
             && state.confirm_delete_connection.is_none()
         {
             ui.add_space(space::ONE);
@@ -1151,6 +1470,14 @@ fn muted_note(ui: &mut egui::Ui, palette: &Palette, note: &str) {
         RichText::new(note)
             .size(text::META)
             .color(palette.text_muted_color()),
+    );
+}
+
+fn dialog_body(ui: &mut egui::Ui, palette: &Palette, message: &str) {
+    ui.label(
+        RichText::new(message)
+            .size(text::BODY)
+            .color(palette.text_secondary_color()),
     );
 }
 

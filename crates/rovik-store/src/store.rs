@@ -461,7 +461,7 @@ mod tests {
     fn sample_inventory() -> Inventory {
         let mut inventory = Inventory::with_default_project();
         let project = inventory
-            .create_project("Production")
+            .create_project_with_password("Production", None)
             .expect("project creates");
         inventory
             .create_connection(

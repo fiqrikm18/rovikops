@@ -12,7 +12,7 @@ use aes_gcm::{
 };
 use zeroize::Zeroizing;
 
-use crate::{Error, Result};
+use crate::{Error, Result, envelope};
 
 /// Length of the AES-256-GCM key in bytes.
 pub const KEY_LEN: usize = 32;
@@ -133,6 +133,93 @@ fn nonce_array(bytes: &[u8; NONCE_LEN]) -> Result<aes_gcm::aead::Nonce<Aes256Gcm
         .map_err(|_| Error::Crypto(String::from("invalid nonce length")))
 }
 
+/// Hash a project password with Argon2id.
+///
+/// Returns a string in the form `<base64(salt)>.<base64(derived_key)>`.
+/// The derived key is 256 bits; verification re-derives and compares.
+pub fn hash_password(password: &[u8]) -> Result<String> {
+    let salt = random_bytes::<SALT_LEN>()?;
+    let params = argon2::Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_TIME_COST,
+        ARGON2_PARALLELISM,
+        Some(KEY_LEN),
+    )
+    .map_err(|error| Error::Crypto(format!("invalid Argon2 parameters: {error}")))?;
+    let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut out = [0u8; KEY_LEN];
+    argon2
+        .hash_password_into(password, &salt, &mut out)
+        .map_err(|error| Error::Crypto(format!("password hashing failed: {error}")))?;
+    Ok(format!(
+        "{}.{}",
+        envelope::b64_encode(&salt),
+        envelope::b64_encode(&out)
+    ))
+}
+
+/// Verify a project password against a stored hash.
+///
+/// Returns `Ok(true)` when the password matches, `Ok(false)` when it does not.
+pub fn verify_password(password: &[u8], stored: &str) -> Result<bool> {
+    let mut parts = stored.split('.');
+    let salt_b64 = parts
+        .next()
+        .ok_or_else(|| Error::Crypto(String::from("malformed password hash: missing salt")))?;
+    let key_b64 = parts
+        .next()
+        .ok_or_else(|| Error::Crypto(String::from("malformed password hash: missing key")))?;
+    if parts.next().is_some() {
+        return Err(Error::Crypto(String::from(
+            "malformed password hash: too many parts",
+        )));
+    }
+    let salt = envelope::b64_decode(salt_b64)?;
+    if salt.len() != SALT_LEN {
+        return Err(Error::Crypto(format!(
+            "malformed password hash: salt is {} bytes, expected {}",
+            salt.len(),
+            SALT_LEN
+        )));
+    }
+    let expected_key = envelope::b64_decode(key_b64)?;
+    if expected_key.len() != KEY_LEN {
+        return Err(Error::Crypto(format!(
+            "malformed password hash: key is {} bytes, expected {}",
+            expected_key.len(),
+            KEY_LEN
+        )));
+    }
+    let params = argon2::Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_TIME_COST,
+        ARGON2_PARALLELISM,
+        Some(KEY_LEN),
+    )
+    .map_err(|error| Error::Crypto(format!("invalid Argon2 parameters: {error}")))?;
+    let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut actual = [0u8; KEY_LEN];
+    argon2
+        .hash_password_into(password, &salt, &mut actual)
+        .map_err(|error| Error::Crypto(format!("password verification failed: {error}")))?;
+    let expected: [u8; KEY_LEN] = expected_key
+        .try_into()
+        .map_err(|_| Error::Crypto(String::from("malformed password hash: key length")))?;
+    Ok(crypto_const_time_eq(&actual, &expected))
+}
+
+/// Constant-time equality for two byte slices of equal length.
+fn crypto_const_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +298,28 @@ mod tests {
         let first = random_bytes::<32>().expect("random");
         let second = random_bytes::<32>().expect("random");
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn password_hash_and_verify() {
+        let hash = hash_password(b"correct horse battery").expect("hash");
+        assert!(verify_password(b"correct horse battery", &hash).expect("verify"));
+        assert!(!verify_password(b"wrong password", &hash).expect("verify"));
+    }
+
+    #[test]
+    fn password_hash_is_salt_dependent() {
+        let first = hash_password(b"same password").expect("hash");
+        let second = hash_password(b"same password").expect("hash");
+        assert_ne!(first, second);
+        assert!(verify_password(b"same password", &first).expect("verify"));
+        assert!(verify_password(b"same password", &second).expect("verify"));
+    }
+
+    #[test]
+    fn verify_password_rejects_malformed_hash() {
+        assert!(verify_password(b"password", "not-a-hash").is_err());
+        assert!(verify_password(b"password", "abc").is_err());
+        assert!(verify_password(b"password", "abc.def.ghi").is_err());
     }
 }

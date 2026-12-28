@@ -263,10 +263,10 @@ panels.
 **Navigator island:** below the header, body padding is `8px`. At the top is
 a project selector combo listing all projects; beside it are compact icon
 buttons to create, rename, and delete the active project. New project opens a
-DataGrip-style modal dialog with a Name field; rename keeps an inline Save/
-Cancel form; deleting asks for inline confirmation noting that the project's
-saved connections are removed too. An inventory error or lock renders as
-alert-colored text.
+DataGrip-style modal dialog with Name and optional Password fields; rename
+keeps an inline Save/Cancel form; deleting asks for inline confirmation noting
+that the project's saved connections are removed too. An inventory error or
+lock renders as alert-colored text.
 
 The "Quick connect" label sits above a `28px` text input with `bg-base` fill,
 `6px` radius, `1px` border, and an accent focus ring. Its placeholder is
@@ -285,16 +285,17 @@ connecting. Invalid combinations, such as a certificate without a key, render
 an alert-colored error.
 
 Below that, the **Connections** section lists saved connections for the active
-project. The header has a New connection button that opens a centered dialog
-with Name, Host, User, Port, and Authentication fields; each row has connect,
-edit (which opens the same dialog prefilled), and delete actions, with delete
-using inline confirmation. New/Edit dialog validation rejects an empty name or
-host, an out-of-range port, and a certificate path without a key path. Password
-and keyboard-interactive saved connections never store secrets and prompt on
-connect. Rows show a status dot (green connected, amber connecting, muted
-idle), are `28px` tall with `4px` radius and `8px` horizontal padding,
-highlight on hover, and use `bg-selected` when their target matches the active
-tab. Empty projects show muted helper text.
+project. The header has a New connection button that opens a connection-type
+picker dialog (SSH, Docker, SFTP); only SSH is implemented, choosing it opens
+the centered connection dialog with Name, Host, User, Port, and Authentication
+fields. Each row has connect, edit (which opens the same dialog prefilled),
+and delete actions, with delete using inline confirmation. New/Edit dialog
+validation rejects an empty name or host, an out-of-range port, and a
+certificate path without a key path. Password and keyboard-interactive saved
+connections never store secrets and prompt on connect. Rows show a status dot
+(green connected, amber connecting, muted idle), are `28px` tall with `4px`
+radius and `8px` horizontal padding, highlight on hover, and use `bg-selected`
+when their target matches the active tab. Empty projects show muted helper text.
 
 Finally, the `SSH CONFIG` caption uses `11px` muted uppercase text. Host rows
 are `28px` tall with `4px` radius and `8px` horizontal padding. Each row shows
@@ -315,6 +316,15 @@ launch. While locked, project and connection management is disabled with an
 "Unlock inventory" action; quick connect, authentication, and SSH config rows
 remain usable because they do not touch the inventory. Lost keys are not
 recovered in this iteration; a lockout is permanent.
+
+Each project can carry an optional password stored as an Argon2id hash. When a
+project has a password, the select-project dialog prompts for it before
+opening; wrong passwords are rejected without revealing the project contents.
+
+On startup, if "open last project on startup" is enabled and a last project
+exists, the app opens it directly. Otherwise the select-project screen shows
+first, listing all projects (locked ones marked with a lock icon) with Open
+and New project actions.
 
 **Tab strip** (`40px`): tab pills are `32px` tall with `8px` radius and `12px`
 horizontal padding. The active tab uses `bg-selected`, `text-primary`, a `12px`
