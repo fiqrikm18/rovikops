@@ -1,10 +1,9 @@
 use super::input::{encode_key, encode_paste, is_text_input_key};
-use super::state::{TerminalState, cell_style, grid_size};
+use super::state::{TerminalState, cell_style};
 use super::view::{TerminalResponse, TerminalViewConfig, terminal_view};
 use crate::design::to_color32;
 use crate::theme::{CursorStyle, Palette};
 use eframe::egui::{self, Color32, Event, Key, Modifiers, Pos2, Rect, Vec2};
-use vt100::{Cell, Color};
 
 fn modifiers(ctrl: bool, alt: bool, shift: bool) -> Modifiers {
     Modifiers {
@@ -18,17 +17,22 @@ fn modifiers(ctrl: bool, alt: bool, shift: bool) -> Modifiers {
 
 #[test]
 fn parsing_keeps_text_and_color_attributes() {
+    let palette = Palette::preset(crate::theme::ThemePreset::RovikDark).expect("palette");
     let mut state = TerminalState::new(4, 20, 100);
     state.process(b"plain \x1b[31mred\x1b[0m \x1b[1;4;7minv\x1b[0m");
-    let screen = state.screen();
-    assert_eq!(screen.cell(0, 0).map(Cell::contents), Some("p"));
-    assert_eq!(screen.cell(0, 6).map(Cell::contents), Some("r"));
-    let red = screen.cell(0, 6).expect("red cell");
-    assert_eq!(red.fgcolor(), Color::Idx(1));
-    let inverse = screen.cell(0, 11).expect("inverse cell");
-    assert!(inverse.bold());
-    assert!(inverse.underline());
-    assert!(inverse.inverse());
+    state.fill_viewport();
+    let row = &state.viewport()[0];
+    assert_eq!(row.inner[0].c(), 'p');
+    assert_eq!(row.inner[6].c(), 'r');
+    let red = cell_style(&row.inner[6], state.grid(), &palette);
+    assert_eq!(red.fg, to_color32(palette.ansi[1]));
+    // `\x1b[1;4;7m` is bold + underline + inverse with default colors, and
+    // inverse swaps foreground and background.
+    let inverse = cell_style(&row.inner[10], state.grid(), &palette);
+    assert!(inverse.bold);
+    assert!(inverse.underline);
+    assert_eq!(inverse.fg, to_color32(palette.terminal_bg));
+    assert_eq!(inverse.bg, to_color32(palette.terminal_fg));
     assert_eq!(state.copy_text().lines().next(), Some("plain red inv"));
 }
 
@@ -37,10 +41,15 @@ fn cell_style_maps_colors_and_attributes() {
     let palette = Palette::preset(crate::theme::ThemePreset::RovikDark).expect("palette");
     let mut state = TerminalState::new(2, 10, 10);
     state.process(b"\x1b[32;7mbold\x1b[0m \x1b[38;5;196mrgb\x1b[0m");
-    let inverse = cell_style(state.screen().cell(0, 0).expect("cell"), &palette);
+    state.fill_viewport();
+    let row = &state.viewport()[0];
+    // Green plus inverse: the colors swap, so the foreground becomes the
+    // terminal background and the background ANSI green.
+    let inverse = cell_style(&row.inner[0], state.grid(), &palette);
     assert_eq!(inverse.fg, to_color32(palette.terminal_bg));
     assert_eq!(inverse.bg, to_color32(palette.ansi[2]));
-    let cube = cell_style(state.screen().cell(0, 5).expect("cell"), &palette);
+    // 256-color index 196 is pure red in the xterm cube.
+    let cube = cell_style(&row.inner[5], state.grid(), &palette);
     assert_eq!(cube.fg, Color32::from_rgb(255, 0, 0));
 }
 
@@ -50,9 +59,49 @@ fn resize_updates_grid_dimensions() {
     assert!(!state.resize(4, 10));
     assert!(state.resize(6, 30));
     assert_eq!((state.cols(), state.rows()), (30, 6));
-    assert_eq!(state.screen().size(), (grid_size(6), grid_size(30)));
     state.process(b"\x1b[6;1HX");
-    assert_eq!(state.screen().cell(5, 0).map(Cell::contents), Some("X"));
+    state.fill_viewport();
+    assert_eq!(state.viewport()[5].inner[0].c(), 'X');
+}
+
+/// Text of one viewport row, blanks rendered as spaces and trailing blanks
+/// trimmed.
+fn row_text(state: &TerminalState, row: usize) -> String {
+    state.viewport()[row]
+        .inner
+        .iter()
+        .map(|square| {
+            let c = square.c();
+            if c == '\0' { ' ' } else { c }
+        })
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+#[test]
+fn widening_reflows_wrapped_lines() {
+    let mut state = TerminalState::new(4, 10, 100);
+    state.process(b"0123456789ABCDEFGHIJ");
+    state.fill_viewport();
+    assert_eq!(row_text(&state, 0), "0123456789");
+    assert_eq!(row_text(&state, 1), "ABCDEFGHIJ");
+    assert!(state.resize(4, 20));
+    state.fill_viewport();
+    assert_eq!(row_text(&state, 0), "0123456789ABCDEFGHIJ");
+    assert_eq!(row_text(&state, 1), "");
+}
+
+#[test]
+fn narrowing_reflows_wrapped_lines() {
+    let mut state = TerminalState::new(4, 20, 100);
+    state.process(b"0123456789ABCDEFGHIJ");
+    state.fill_viewport();
+    assert_eq!(row_text(&state, 0), "0123456789ABCDEFGHIJ");
+    assert!(state.resize(6, 10));
+    state.fill_viewport();
+    assert_eq!(row_text(&state, 0), "0123456789");
+    assert_eq!(row_text(&state, 1), "ABCDEFGHIJ");
 }
 
 #[test]
@@ -61,13 +110,13 @@ fn scrollback_clamps_and_resets() {
     for line in 0..40 {
         state.process(format!("line {line}\r\n").as_bytes());
     }
-    assert!(state.max_scrollback() > 5);
     state.scroll_up(3);
     assert_eq!(state.scroll_offset(), 3);
     state.scroll_up(usize::MAX);
-    assert_eq!(state.scroll_offset(), state.max_scrollback());
+    let clamped = state.scroll_offset();
+    assert!(clamped > 5);
     state.scroll_down(2);
-    assert_eq!(state.scroll_offset(), state.max_scrollback() - 2);
+    assert_eq!(state.scroll_offset(), clamped - 2);
     state.scroll_to_bottom();
     assert_eq!(state.scroll_offset(), 0);
     state.scroll_down(5);

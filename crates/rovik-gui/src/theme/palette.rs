@@ -3,8 +3,8 @@
 use eframe::egui::epaint::Shadow;
 use eframe::egui::style::{Selection, WidgetVisuals};
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
+use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 use serde::{Deserialize, Serialize};
-use vt100::Color;
 
 use crate::design::{self, Rgb, color, dim, mix_rgb, to_color32};
 
@@ -200,20 +200,27 @@ impl Palette {
         }
     }
 
-    pub(crate) fn terminal_color(&self, color: Color, default: Rgb) -> Rgb {
+    /// Map a rio-vt terminal color onto the theme. Named foreground and
+    /// background resolve to the theme's terminal colors; the sixteen ANSI
+    /// names and indexed colors use the `ansi` table (dim variants reuse
+    /// their base color, since dimming is a style flag); `Spec` is truecolor.
+    pub(crate) fn terminal_color(&self, color: AnsiColor) -> Rgb {
         match color {
-            Color::Default => default,
-            Color::Idx(index) => self.indexed(index),
-            Color::Rgb(red, green, blue) => [red, green, blue],
+            AnsiColor::Named(NamedColor::Foreground) => self.terminal_fg,
+            AnsiColor::Named(NamedColor::Background) => self.terminal_bg,
+            AnsiColor::Named(NamedColor::Cursor) => self.cursor,
+            AnsiColor::Named(named) => self.indexed(ansi_table_index(named)),
+            AnsiColor::Indexed(index) => self.indexed(index),
+            AnsiColor::Spec(ColorRgb { r, g, b }) => [r, g, b],
         }
     }
 
-    pub(crate) fn terminal_fg(&self, color: Color) -> Color32 {
-        to_color32(self.terminal_color(color, self.terminal_fg))
+    pub(crate) fn terminal_fg(&self, color: AnsiColor) -> Color32 {
+        to_color32(self.terminal_color(color))
     }
 
-    pub(crate) fn terminal_bg(&self, color: Color) -> Color32 {
-        to_color32(self.terminal_color(color, self.terminal_bg))
+    pub(crate) fn terminal_bg(&self, color: AnsiColor) -> Color32 {
+        to_color32(self.terminal_color(color))
     }
 
     pub(crate) fn surface_color(&self) -> Color32 {
@@ -422,6 +429,41 @@ fn contrast_color(rgb: Rgb) -> Color32 {
         Color32::BLACK
     } else {
         Color32::WHITE
+    }
+}
+
+/// Map the sixteen ANSI `NamedColor` variants (plus their dim variants, which
+/// reuse the base color) onto the 16-entry `ansi` table. The semantic named
+/// colors (foreground, background, cursor, light/dim foreground) are handled
+/// by [`Palette::terminal_color`] before this runs; anything unexpected falls
+/// back to light white.
+fn ansi_table_index(named: NamedColor) -> u8 {
+    match named {
+        NamedColor::Black => 0,
+        NamedColor::Red => 1,
+        NamedColor::Green => 2,
+        NamedColor::Yellow => 3,
+        NamedColor::Blue => 4,
+        NamedColor::Magenta => 5,
+        NamedColor::Cyan => 6,
+        NamedColor::White => 7,
+        NamedColor::LightBlack => 8,
+        NamedColor::LightRed => 9,
+        NamedColor::LightGreen => 10,
+        NamedColor::LightYellow => 11,
+        NamedColor::LightBlue => 12,
+        NamedColor::LightMagenta => 13,
+        NamedColor::LightCyan => 14,
+        NamedColor::LightWhite => 15,
+        NamedColor::DimBlack => 0,
+        NamedColor::DimRed => 1,
+        NamedColor::DimGreen => 2,
+        NamedColor::DimYellow => 3,
+        NamedColor::DimBlue => 4,
+        NamedColor::DimMagenta => 5,
+        NamedColor::DimCyan => 6,
+        NamedColor::DimWhite => 7,
+        _ => 15,
     }
 }
 

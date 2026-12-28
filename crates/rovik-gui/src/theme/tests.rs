@@ -2,7 +2,7 @@ use super::palette::{CursorStyle, Palette, ThemePreset};
 use super::settings::{DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, GuiSettings};
 use crate::design::{color, dim, mix_rgb, text, to_color32};
 use eframe::egui::{Color32, CornerRadius};
-use vt100::Color;
+use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 
 #[test]
 fn presets_are_distinct_and_custom_has_no_preset_palette() {
@@ -168,23 +168,32 @@ fn terminal_color_mapping_handles_ansi_cube_grayscale_rgb_and_default() {
     assert_eq!(palette.indexed(255), [238, 238, 238]);
 
     assert_eq!(
-        palette.terminal_color(Color::Default, palette.terminal_fg),
+        palette.terminal_color(AnsiColor::Named(NamedColor::Foreground)),
         palette.terminal_fg
     );
     assert_eq!(
-        palette.terminal_color(Color::Idx(4), palette.terminal_fg),
+        palette.terminal_color(AnsiColor::Named(NamedColor::Background)),
+        palette.terminal_bg
+    );
+    assert_eq!(
+        palette.terminal_color(AnsiColor::Indexed(4)),
         palette.ansi[4]
     );
     assert_eq!(
-        palette.terminal_color(Color::Rgb(1, 2, 3), palette.terminal_fg),
+        palette.terminal_color(AnsiColor::Spec(ColorRgb { r: 1, g: 2, b: 3 })),
         [1, 2, 3]
     );
+    // Dim variants reuse the base ANSI color; dimming is a style flag.
     assert_eq!(
-        palette.terminal_fg(Color::Default),
+        palette.terminal_color(AnsiColor::Named(NamedColor::DimRed)),
+        palette.ansi[1]
+    );
+    assert_eq!(
+        palette.terminal_fg(AnsiColor::Named(NamedColor::Foreground)),
         to_color32(palette.terminal_fg)
     );
     assert_eq!(
-        palette.terminal_bg(Color::Default),
+        palette.terminal_bg(AnsiColor::Named(NamedColor::Background)),
         to_color32(palette.terminal_bg)
     );
 }

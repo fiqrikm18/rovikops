@@ -2,9 +2,10 @@
 
 use std::time::Duration;
 
-use eframe::egui::{self, Event, EventFilter, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Event, EventFilter, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use rio_vt::crosswords::square::{ContentTag, Wide};
 
-use crate::design::dim;
+use crate::design::{dim, to_color32};
 use crate::ids;
 use crate::theme::{CursorStyle, Palette, font_family_mono_bold};
 
@@ -80,58 +81,75 @@ fn paint_cells(
     metrics: &CellMetrics,
     origin: Pos2,
 ) {
-    let screen = state.screen();
-    let cols = state.cols();
-    let rows = state.rows();
+    let rows = state.viewport();
+    let grid = state.grid();
     let text_offset = metrics.text_offset_y();
     let default_bg = palette.terminal_bg_color();
 
-    for row in 0..rows {
-        let row_y = origin.y + f32::from(row) * metrics.row_height;
-        let mut col = 0u16;
-        while col < cols {
-            let Some(cell) = screen.cell(row, col) else {
-                col += 1;
-                continue;
-            };
-            if cell.is_wide_continuation() {
+    for (row_idx, row) in rows.iter().enumerate() {
+        let row_y = origin.y + row_idx as f32 * metrics.row_height;
+        let cells = &row.inner;
+        let mut col = 0usize;
+        while col < cells.len() {
+            let square = cells[col];
+            // Background-only cells carry their color inside the cell and
+            // have no glyph; paint the cell and move on.
+            let tag = square.content_tag();
+            if tag != ContentTag::Codepoint {
+                let background = match tag {
+                    ContentTag::BgPalette => to_color32(palette.indexed(square.bg_palette_index())),
+                    _ => {
+                        let (red, green, blue) = square.bg_rgb();
+                        Color32::from_rgb(red, green, blue)
+                    }
+                };
+                let run_rect = Rect::from_min_size(
+                    Pos2::new(origin.x + col as f32 * metrics.char_width, row_y),
+                    Vec2::new(metrics.char_width, metrics.row_height),
+                );
+                painter.rect_filled(run_rect, 0.0, background);
                 col += 1;
                 continue;
             }
-            let style = cell_style(cell, palette);
+            if matches!(square.wide(), Wide::Spacer | Wide::LeadingSpacer) {
+                col += 1;
+                continue;
+            }
+            let style = cell_style(&square, grid, palette);
             let start_col = col;
-            let mut span = 0u16;
+            let mut span = 0usize;
             let mut text = String::new();
-            while col < cols {
-                let Some(current) = screen.cell(row, col) else {
+            while col < cells.len() {
+                let current = cells[col];
+                if current.content_tag() != ContentTag::Codepoint {
                     break;
-                };
-                if current.is_wide_continuation() {
+                }
+                if matches!(current.wide(), Wide::Spacer | Wide::LeadingSpacer) {
                     span += 1;
                     col += 1;
                     continue;
                 }
-                if cell_style(current, palette) != style {
+                if cell_style(&current, grid, palette) != style {
                     break;
                 }
-                let contents = current.contents();
-                if contents.is_empty() {
+                let c = current.c();
+                if c == '\0' {
                     text.push(' ');
                 } else {
-                    text.push_str(contents);
+                    text.push(c);
                 }
                 span += 1;
-                if current.is_wide() && col + 1 < cols {
+                if current.wide() == Wide::Wide && col + 1 < cells.len() {
                     span += 1;
                     col += 1;
                 }
                 col += 1;
             }
 
-            let x = origin.x + f32::from(start_col) * metrics.char_width;
+            let x = origin.x + start_col as f32 * metrics.char_width;
             let run_rect = Rect::from_min_size(
                 Pos2::new(x, row_y),
-                Vec2::new(f32::from(span) * metrics.char_width, metrics.row_height),
+                Vec2::new(span as f32 * metrics.char_width, metrics.row_height),
             );
             if style.bg != default_bg {
                 painter.rect_filled(run_rect, 0.0, style.bg);
@@ -170,12 +188,12 @@ fn paint_cursor(
     origin: Pos2,
     style: CursorStyle,
 ) {
-    let (row, col) = state.screen().cursor_position();
-    if row >= state.rows() || col >= state.cols() {
+    let (row, col) = state.cursor_pos();
+    if row < 0 || row >= i32::from(state.rows()) || col >= usize::from(state.cols()) {
         return;
     }
-    let x = origin.x + f32::from(col) * metrics.char_width;
-    let y = origin.y + f32::from(row) * metrics.row_height;
+    let x = origin.x + col as f32 * metrics.char_width;
+    let y = origin.y + row as f32 * metrics.row_height;
     let color = palette.cursor_color();
     match style {
         CursorStyle::Block => {
@@ -317,6 +335,7 @@ pub(crate) fn terminal_view(
     let painter = ui.painter_at(rect);
     let default_bg = config.palette.terminal_bg_color();
     painter.rect_filled(rect, 0.0, default_bg);
+    state.fill_viewport();
     paint_cells(
         &painter,
         state,
@@ -327,10 +346,8 @@ pub(crate) fn terminal_view(
         padded.min,
     );
 
-    let cursor_visible = focused
-        && !state.screen().hide_cursor()
-        && state.scroll_offset() == 0
-        && !state.alternate_screen();
+    let cursor_visible =
+        focused && state.cursor_shown() && state.scroll_offset() == 0 && !state.alternate_screen();
     if cursor_visible {
         let blink_on = !config.cursor_blink
             || (ui.input(|input| input.time) * CURSOR_BLINK_HZ) as i64 % 2 == 0;

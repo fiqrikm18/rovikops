@@ -12,5 +12,5 @@ eframe.workspace = true
 egui_extras = { workspace = true, features = ["svg"] }
 rovik-ssh = { path = "../rovik-ssh" }
 serde.workspace = true
+rio-vt.workspace = true
 tokio.workspace = true
-vt100.workspace = true

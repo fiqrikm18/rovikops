@@ -33,4 +33,6 @@ crossterm = "0.29.0"
 eframe = { version = "0.32.3", features = ["persistence"] }
 egui_extras = { version = "0.32.3", features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
-vt100 = "0.18.1"
+# Terminal core with reflow-on-resize. Default features pull the PTY driver,
+# which Rovik does not need (rovik-ssh owns connections), so only the core.
+rio-vt = { version = "0.6", default-features = false }

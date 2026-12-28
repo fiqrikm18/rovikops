@@ -1,6 +1,6 @@
 # `DESIGN.md`: Rovik UI/UX & Design System Specification
 
-**Rovik** is a production-ready, project-centric multi-protocol remote system client (SSH, SFTP, Kubernetes, Tunnels) built in **Rust** as a single native application containing both a **CLI** (`rovik`) and a **GUI** powered by **eframe** (`egui`) and **vt100**.
+**Rovik** is a production-ready, project-centric multi-protocol remote system client (SSH, SFTP, Kubernetes, Tunnels) built in **Rust** as a single native application containing both a **CLI** (`rovik`) and a **GUI** powered by **eframe** (`egui`) and **rio-vt**.
 
 ---
 
@@ -12,7 +12,7 @@ Rovik follows **standard, predictable desktop UI conventions** built for high-de
 * **Unified Workspace:** Terminal sessions, dual-pane SFTP browsers, and Kubernetes dashboards coexist in standard resizable split panes and tabs.
 * **Dual-Head Parity:** The CLI (`rovik`) and GUI share the exact same configuration, project schema, keybindings, and Rust core (`rovik-core`).
 * **Consistent Geometry:** All spacing, sizing, and radii adhere strictly to a **4px base grid** and standard desktop control heights.
-* **Native Immediate-Mode Rendering:** Powered by `eframe` / `egui` for zero-webview overhead, fast startup, and deterministic frame rendering, paired with `vt100` for accurate terminal emulation.
+* **Native Immediate-Mode Rendering:** Powered by `eframe` / `egui` for zero-webview overhead, fast startup, and deterministic frame rendering, paired with `rio-vt` for accurate terminal emulation that reflows wrapped text when the grid resizes.
 
 ---
 
@@ -416,7 +416,7 @@ rovik tunnel up db-tunnel
 ┌─────────────────────────┐                 ┌──────────────────────┐
 │  rovik-gui (eframe)     │                 │  rovik-cli (Clap)    │
 │  - egui Multi-tab UI    │                 │  - POSIX Commands    │
-│  - vt100 Terminal Grid  │                 │  - Ratatui Dashboard │
+│  - rio-vt Terminal Grid │                 │  - Ratatui Dashboard │
 │  - Drag-and-Drop SFTP   │                 │  - Direct Connect    │
 └──────────┬──────────────┘                 └──────────┬───────────┘
            │                                           │
