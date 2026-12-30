@@ -776,10 +776,10 @@ fn spawn_input_thread() -> Result<(mpsc::UnboundedReceiver<LocalEvent>, Terminal
                 match crossterm::event::poll(Duration::from_millis(50)) {
                     Ok(true) => match crossterm::event::read() {
                         Ok(event) => {
-                            if let Some(local) = local_event_from_terminal(event) {
-                                if sender.send(local).is_err() {
-                                    break;
-                                }
+                            if let Some(local) = local_event_from_terminal(event)
+                                && sender.send(local).is_err()
+                            {
+                                break;
                             }
                         }
                         Err(err) => {

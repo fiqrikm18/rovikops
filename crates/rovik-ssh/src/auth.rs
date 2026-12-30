@@ -332,10 +332,10 @@ async fn authenticate_public_key(
         }
     }
 
-    if last_failure.is_none() {
-        if let Some(err) = agent_error {
-            return Err(Error::remote("authenticate with ssh-agent", err));
-        }
+    if last_failure.is_none()
+        && let Some(err) = agent_error
+    {
+        return Err(Error::remote("authenticate with ssh-agent", err));
     }
 
     last_failure.ok_or_else(|| auth_config_error("no usable public key credentials"))
