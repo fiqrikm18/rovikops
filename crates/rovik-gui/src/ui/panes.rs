@@ -4,90 +4,123 @@
 
 use iced::widget::pane_grid::{Axis, Content, Controls, Pane, PaneGrid, TitleBar};
 use iced::widget::{button, column, container, row, text};
-use iced::window;
-use iced::{Element, Fill};
+use iced::{Alignment, Element, Fill, Length, Padding, window};
 
 use crate::app::{Message, ProjectMessage};
-use crate::state::ProjectState;
+use crate::state::{PaletteAction, ProjectState};
 use crate::terminal::TermStatus;
+use crate::ui::icons::{self, Glyph};
 use crate::ui::terminal;
-use crate::ui::theme::{self, PANE_SPACING, TERM_BACKGROUND, TEXT, TEXT_MUTED};
+use crate::ui::theme::{self, PANE_SPACING, TERM_BACKGROUND};
+use crate::ui::widgets::{self, IconTone};
 use crate::workspace::{PaneContent, PaneSlot};
 
-/// The active tab's pane grid.
+/// The active tab's pane grid, inset from the viewport edge by the standard
+/// pane gutter and painted on the canvas base.
 pub fn view(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     let Some(tab) = p.tab() else {
         return container("").width(Fill).height(Fill).into();
     };
 
-    PaneGrid::new(&tab.panes, |pane, slot, _maximized| {
+    // The title bar has no explicit height in iced; padding the compact
+    // controls down to PANE_TITLE_HEIGHT keeps every pane header on one rhythm.
+    let title_padding_y = (theme::PANE_TITLE_HEIGHT - theme::COMPACT_BUTTON) / 2.0;
+    let grid = PaneGrid::new(&tab.panes, move |pane, slot, maximized| {
         let focused = tab.focused == Some(pane);
         let content = match &slot.content {
-            PaneContent::Empty { target } => empty_body(target.as_deref(), slot.id, window_id),
+            PaneContent::Empty { target } => {
+                empty_body(target.as_deref(), slot.id, focused, window_id)
+            }
             PaneContent::SshTerminal(session) => {
                 terminal::view(session, slot.id, focused, window_id)
             }
         };
         Content::new(content).title_bar(
             TitleBar::new(pane_title(slot))
-                .controls(Controls::new(pane_controls(pane, window_id)))
-                .padding([4.0, 10.0]),
+                .controls(Controls::new(pane_controls(pane, maximized, window_id)))
+                .always_show_controls()
+                .padding(Padding {
+                    top: title_padding_y,
+                    right: theme::SPACE_2,
+                    bottom: title_padding_y,
+                    left: 10.0,
+                })
+                .style(theme::pane_title_bar),
         )
     })
     .spacing(PANE_SPACING)
     .min_size(120.0)
+    .style(theme::pane_grid_style)
     .on_click(move |pane| Message::Project(window_id, ProjectMessage::PaneClicked(pane)))
     .on_drag(move |event| Message::Project(window_id, ProjectMessage::PaneDragged(event)))
     .on_resize(PANE_SPACING + 6.0, move |event| {
         Message::Project(window_id, ProjectMessage::PaneResized(event))
     })
     .width(Fill)
-    .height(Fill)
-    .into()
+    .height(Fill);
+
+    container(grid)
+        .width(Fill)
+        .height(Fill)
+        .padding(PANE_SPACING)
+        .style(theme::panel(theme::BACKGROUND))
+        .into()
 }
 
-/// The title bar content: a status glyph plus the pane's label.
+/// The title bar content: a status icon, the pane label, and (when a saved
+/// connection renamed the session) the literal target in muted monospace.
 fn pane_title(slot: &PaneSlot) -> Element<'_, Message> {
-    let (glyph, glyph_color, title) = match &slot.content {
+    let (glyph, glyph_color, title, target) = match &slot.content {
         PaneContent::Empty { target } => (
-            "○",
+            Glyph::Disconnected,
             theme::TEXT_FAINT,
             target.clone().unwrap_or_else(|| String::from("Empty pane")),
+            None,
         ),
         PaneContent::SshTerminal(session) => {
             let (glyph, color) = match session.status {
-                TermStatus::Connected => ("●", theme::SUCCESS),
-                TermStatus::Connecting => ("●", theme::WARNING),
-                TermStatus::Failed(_) => ("×", theme::DANGER),
-                TermStatus::Closed => ("●", TEXT_MUTED),
+                TermStatus::Connected => (Glyph::Connected, theme::SUCCESS),
+                TermStatus::Connecting => (Glyph::Connecting, theme::WARNING),
+                TermStatus::Failed(_) => (Glyph::Failed, theme::DANGER),
+                TermStatus::Closed => (Glyph::Disconnected, theme::TEXT_MUTED),
             };
-            let title = session
-                .saved
-                .as_ref()
-                .map(|saved| saved.name.clone())
-                .unwrap_or_else(|| session.target.clone());
-            (glyph, color, title)
+            match &session.saved {
+                Some(saved) => (
+                    glyph,
+                    color,
+                    saved.name.clone(),
+                    Some(session.target.clone()),
+                ),
+                None => (glyph, color, session.target.clone(), None),
+            }
         }
     };
 
-    row![
-        text(glyph).size(9.0).color(glyph_color),
-        text(title).size(11.5).color(TEXT),
+    let mut content = row![
+        icons::icon(glyph, 12.0, glyph_color),
+        text(theme::truncate(&title, 40))
+            .size(12.0)
+            .font(theme::ui_medium())
+            .color(theme::TEXT),
     ]
-    .spacing(7.0)
-    .into()
+    .spacing(6.0)
+    .align_y(Alignment::Center);
+    if let Some(target) = target {
+        content = content.push(
+            text(theme::truncate(&target, 32))
+                .size(10.5)
+                .font(theme::mono_font())
+                .color(theme::TEXT_MUTED),
+        );
+    }
+    content.into()
 }
 
-/// The title bar's split, zoom, and close controls.
-fn pane_controls(pane: Pane, window_id: window::Id) -> Element<'static, Message> {
-    let icon = |glyph: &str, message| {
-        button(text(glyph.to_owned()).size(11.0))
-            .style(theme::ghost_button)
-            .padding([1.0, 5.0])
-            .on_press(message)
-    };
-    let split_right = icon(
-        "⇔",
+/// The title bar's split, zoom/restore, and close controls: icon-only buttons
+/// with tooltips and keyboard shortcut hints.
+fn pane_controls(pane: Pane, maximized: bool, window_id: window::Id) -> Element<'static, Message> {
+    let split_right = widgets::icon_button(
+        Glyph::SplitRight,
         Message::Project(
             window_id,
             ProjectMessage::SplitPane {
@@ -95,9 +128,13 @@ fn pane_controls(pane: Pane, window_id: window::Id) -> Element<'static, Message>
                 axis: Axis::Vertical,
             },
         ),
+        "Split right",
+        PaletteAction::SplitRight.shortcut_hint(),
+        IconTone::Neutral,
+        theme::COMPACT_BUTTON,
     );
-    let split_bottom = icon(
-        "⇕",
+    let split_bottom = widgets::icon_button(
+        Glyph::SplitBottom,
         Message::Project(
             window_id,
             ProjectMessage::SplitPane {
@@ -105,68 +142,116 @@ fn pane_controls(pane: Pane, window_id: window::Id) -> Element<'static, Message>
                 axis: Axis::Horizontal,
             },
         ),
+        "Split bottom",
+        PaletteAction::SplitBottom.shortcut_hint(),
+        IconTone::Neutral,
+        theme::COMPACT_BUTTON,
     );
-    let zoom = icon(
-        "□",
+    let zoom = widgets::icon_button(
+        if maximized {
+            Glyph::Restore
+        } else {
+            Glyph::Maximize
+        },
         Message::Project(window_id, ProjectMessage::ZoomPane(pane)),
+        if maximized {
+            "Restore pane"
+        } else {
+            "Zoom pane"
+        },
+        PaletteAction::Zoom.shortcut_hint(),
+        IconTone::Neutral,
+        theme::COMPACT_BUTTON,
     );
-    let close = icon(
-        "×",
+    let close = widgets::icon_button(
+        Glyph::Close,
         Message::Project(window_id, ProjectMessage::PaneClose(pane)),
+        "Close pane",
+        PaletteAction::ClosePane.shortcut_hint(),
+        IconTone::Danger,
+        theme::COMPACT_BUTTON,
     );
 
     row![split_right, split_bottom, zoom, close]
         .spacing(2.0)
+        .align_y(Alignment::Center)
         .into()
 }
 
-/// The empty-pane placeholder: a hint, the saved target when known, and the
-/// button that opens the picker.
+/// The empty/disconnected pane body: a centered badge, title, monospace
+/// target hint, one-line explanation, and a single primary Connect action.
 fn empty_body<'a>(
     target: Option<&'a str>,
     slot: crate::workspace::PaneId,
+    focused: bool,
     window_id: window::Id,
 ) -> Element<'a, Message> {
-    let mut body = column![
-        text(if target.is_some() {
-            "Not connected"
-        } else {
-            "Empty pane"
-        })
-        .size(12.5)
-        .color(TEXT_MUTED),
+    let badge = container(icons::icon(Glyph::Disconnected, 20.0, theme::TEXT_MUTED))
+        .width(Length::Fixed(44.0))
+        .height(Length::Fixed(44.0))
+        .center_x(Length::Fixed(44.0))
+        .center_y(Length::Fixed(44.0))
+        .style(theme::icon_badge);
+
+    let title = if target.is_some() {
+        "Not connected"
+    } else {
+        "Empty pane"
+    };
+    let hint = if target.is_some() {
+        "Reconnect to this host or pick another connection."
+    } else {
+        "Pick a connection to open a terminal in this pane."
+    };
+
+    let mut content = column![
+        badge,
+        text(title)
+            .size(14.0)
+            .font(theme::ui_medium())
+            .color(theme::TEXT),
     ]
-    .spacing(6.0);
+    .spacing(theme::SPACE_2)
+    .align_x(Alignment::Center);
+
     if let Some(target) = target {
-        body = body.push(
-            text(target.to_owned())
-                .size(11.5)
+        content = content.push(
+            text(theme::truncate(target, 48))
+                .size(12.0)
                 .font(theme::mono_font())
-                .color(theme::TEXT_FAINT),
+                .color(theme::TEXT_MUTED)
+                .align_x(Alignment::Center),
         );
     }
-    body = body.push(
-        button(text("Connect…").size(12.5))
-            .style(theme::secondary_button)
-            .padding([6.0, 14.0])
-            .on_press(Message::Project(
-                window_id,
-                ProjectMessage::OpenPicker(slot),
-            )),
-    );
 
-    container(column![body].spacing(10.0))
-        .center_x(Fill)
-        .center_y(Fill)
+    content = content
+        .push(
+            text(hint)
+                .size(11.5)
+                .color(theme::TEXT_FAINT)
+                .align_x(Alignment::Center),
+        )
+        .push(
+            button(text("Connect").size(12.5).font(theme::ui_medium()))
+                .style(theme::primary_button)
+                .padding(Padding {
+                    top: 8.0,
+                    right: 20.0,
+                    bottom: 8.0,
+                    left: 20.0,
+                })
+                .on_press(Message::Project(
+                    window_id,
+                    ProjectMessage::OpenPicker(slot),
+                )),
+        );
+
+    container(content)
         .width(Fill)
         .height(Fill)
-        .style(|_| container::Style {
-            background: Some(iced::Background::Color(TERM_BACKGROUND)),
-            border: iced::Border {
-                radius: theme::RADIUS_MD.into(),
-                ..iced::Border::default()
-            },
-            ..container::Style::default()
-        })
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(Padding::from([theme::SPACE_5, theme::SPACE_5]))
+        .style(theme::pane_body(focused, TERM_BACKGROUND))
         .into()
 }

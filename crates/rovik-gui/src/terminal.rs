@@ -113,7 +113,7 @@ pub struct TerminalSession {
 }
 
 impl TerminalSession {
-    /// A connecting session for `target`, sized `cols`×`rows`.
+    /// A connecting session for `target`, sized `cols` x `rows`.
     pub fn new(
         bridge_key: u64,
         target: impl Into<String>,

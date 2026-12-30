@@ -4,12 +4,30 @@
 use iced::widget::scrollable::Scrollable;
 use iced::widget::{Id, button, column, container, row, space, text, text_input};
 use iced::window;
-use iced::{Element, Fill};
+use iced::{Alignment, Element, Fill, Length};
 
 use crate::app::{Message, OverlayMessage, PaletteMessage};
 use crate::state::{AppState, ConnectTarget, PaletteAction, PaletteState, ProjectState};
+use crate::ui::icons::{self, Glyph};
 use crate::ui::overlay_message;
-use crate::ui::theme::{self, TEXT, TEXT_FAINT};
+use crate::ui::theme::{self, TEXT, TEXT_FAINT, TEXT_MUTED};
+use crate::ui::widgets;
+
+/// The palette's icon for an action row.
+fn action_glyph(action: &PaletteAction) -> Glyph {
+    match action {
+        PaletteAction::NewConnection => Glyph::Plus,
+        PaletteAction::NewTab => Glyph::SquarePlus,
+        PaletteAction::CloseTab => Glyph::Close,
+        PaletteAction::SplitRight => Glyph::SplitRight,
+        PaletteAction::SplitBottom => Glyph::SplitBottom,
+        PaletteAction::Zoom => Glyph::Maximize,
+        PaletteAction::ClosePane => Glyph::Close,
+        PaletteAction::ToggleDrawer => Glyph::PanelBottom,
+        PaletteAction::MoveTabToWindow => Glyph::Window,
+        PaletteAction::Connect(_) => Glyph::Server,
+    }
+}
 
 /// The palette's view.
 pub fn view<'a>(
@@ -21,41 +39,101 @@ pub fn view<'a>(
     let actions = action_list(state, p, &palette.query);
     let selected = palette.selected.min(actions.len().saturating_sub(1));
 
-    let mut list = column![].spacing(2.0);
-    for (index, (label, action)) in actions.iter().enumerate() {
-        let active = index == selected;
-        let mut content = row![
-            text(label.clone()).size(12.5).color(TEXT),
-            space::horizontal(),
+    let list: Element<'a, Message> = if actions.is_empty() {
+        let empty = column![
+            container(icons::icon(Glyph::Search, 18.0, TEXT_FAINT))
+                .width(Length::Fixed(40.0))
+                .height(Length::Fixed(40.0))
+                .center_x(Length::Fixed(40.0))
+                .center_y(Length::Fixed(40.0))
+                .style(theme::icon_badge),
+            text("No matching commands").size(12.0).color(TEXT_FAINT),
         ]
-        .spacing(12.0);
-        if let Some(hint) = action.shortcut_hint() {
-            content = content.push(
-                text(hint.to_owned())
-                    .size(10.5)
-                    .font(theme::mono_font())
-                    .color(TEXT_FAINT),
+        .spacing(theme::SPACE_2)
+        .align_x(Alignment::Center);
+        container(empty)
+            .width(Fill)
+            .height(280.0)
+            .center_x(Fill)
+            .center_y(Fill)
+            .into()
+    } else {
+        let mut list = column![].spacing(2.0).width(Fill);
+        for (index, (label, action)) in actions.iter().enumerate() {
+            let active = index == selected;
+            let mut content = row![
+                icons::icon(
+                    action_glyph(action),
+                    13.0,
+                    if active { TEXT } else { TEXT_MUTED },
+                ),
+                text(label.clone()).size(12.5).color(TEXT),
+                space::horizontal(),
+            ]
+            .spacing(theme::SPACE_2)
+            .align_y(Alignment::Center);
+            if let Some(hint) = action.shortcut_hint() {
+                content = content.push(widgets::kbd(hint));
+            }
+            list = list.push(
+                button(content)
+                    .style(move |palette_theme, status| {
+                        theme::row_button(palette_theme, status, active)
+                    })
+                    .width(Fill)
+                    .padding([6.0, 10.0])
+                    .on_press(overlay_message(
+                        window_id,
+                        OverlayMessage::Palette(PaletteMessage::Activate(index)),
+                    )),
             );
         }
-        list = list.push(
-            button(content)
-                .style(move |palette_theme, status| {
-                    theme::row_button(palette_theme, status, active)
-                })
-                .width(Fill)
-                .padding([6.0, 10.0])
-                .on_press(overlay_message(
-                    window_id,
-                    OverlayMessage::Palette(PaletteMessage::Activate(index)),
-                )),
-        );
-    }
-    if actions.is_empty() {
-        list = list.push(text("No matching commands").size(12.0).color(TEXT_FAINT));
-    }
+        Scrollable::new(list)
+            .id(Id::new("palette-list"))
+            .direction(theme::vertical_scrollbar())
+            .style(theme::scrollable_style)
+            .height(280.0)
+            .width(Fill)
+            .into()
+    };
+
+    let title = row![
+        icons::icon(Glyph::Command, 16.0, TEXT_MUTED),
+        text("Commands")
+            .size(15.5)
+            .font(theme::ui_semibold())
+            .color(TEXT),
+    ]
+    .spacing(theme::SPACE_2)
+    .align_y(Alignment::Center);
+
+    let hints = row![
+        row![
+            widgets::kbd_glyph(Glyph::ArrowUp),
+            widgets::kbd_glyph(Glyph::ArrowDown),
+            text("navigate").size(11.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_1)
+        .align_y(Alignment::Center),
+        row![
+            widgets::kbd("Enter"),
+            text("run").size(11.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_1)
+        .align_y(Alignment::Center),
+        row![
+            widgets::kbd("Esc"),
+            text("close").size(11.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_1)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(theme::SPACE_3)
+    .align_y(Alignment::Center);
 
     column![
-        text_input("Run a command…", &palette.query)
+        title,
+        text_input("Search commands or connections", &palette.query)
             .on_input(move |value| {
                 overlay_message(
                     window_id,
@@ -68,19 +146,11 @@ pub fn view<'a>(
             .height(1.0)
             .width(Fill)
             .style(theme::panel(theme::BORDER)),
-        Scrollable::new(list)
-            .id(Id::new("palette-list"))
-            .height(280.0)
-            .width(Fill),
-        row![
-            text("↑↓ navigate").size(11.0).color(TEXT_FAINT),
-            text("Enter run").size(11.0).color(TEXT_FAINT),
-            text("Esc close").size(11.0).color(TEXT_FAINT),
-        ]
-        .spacing(14.0),
+        list,
+        hints,
     ]
-    .spacing(10.0)
-    .padding(14.0)
+    .spacing(theme::SPACE_4)
+    .padding(theme::SPACE_5)
     .width(Fill)
     .into()
 }

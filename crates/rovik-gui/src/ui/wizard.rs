@@ -3,17 +3,18 @@
 //! Only SSH is live; the other DESIGN.md connection types appear as disabled
 //! cards until their integration crates land.
 
-use iced::font::Weight;
 use iced::widget::scrollable::Scrollable;
 use iced::widget::{Id, button, column, container, row, space, text, text_input};
 use iced::window;
-use iced::{Border, Element, Fill};
+use iced::{Alignment, Border, Color, Element, Fill, Length};
 
 use rovik_store::{AuthMode, Connection, ConnectionAuth};
 
 use crate::app::{Message, OverlayMessage, ProjectMessage, WizardMessage};
 use crate::state::{ConnectionForm, EnvTag, ProjectState, TestState, WizardState, WizardStep};
+use crate::ui::icons::{self, Glyph};
 use crate::ui::theme::{self, TEXT, TEXT_FAINT, TEXT_MUTED};
+use crate::ui::widgets::{self, IconTone};
 use crate::ui::{overlay_message, project_message};
 
 /// The wizard's view for its current step.
@@ -37,15 +38,20 @@ fn header(title: &str, window_id: window::Id) -> Element<'_, Message> {
     row![
         text(title.to_owned())
             .size(15.5)
-            .font(theme::ui_font(Weight::Semibold))
+            .font(theme::ui_semibold())
             .color(TEXT),
         space::horizontal(),
-        button(text("×").size(13.0))
-            .style(theme::ghost_button)
-            .padding([2.0, 7.0])
-            .on_press(project_message(window_id, ProjectMessage::CloseOverlay)),
+        widgets::icon_button(
+            Glyph::Close,
+            project_message(window_id, ProjectMessage::CloseOverlay),
+            "Close",
+            Some("Esc"),
+            IconTone::Neutral,
+            theme::COMPACT_BUTTON,
+        ),
     ]
-    .spacing(8.0)
+    .spacing(theme::SPACE_2)
+    .align_y(Alignment::Center)
     .into()
 }
 
@@ -55,105 +61,130 @@ fn type_step(window_id: window::Id) -> Element<'static, Message> {
         text("What do you want to connect to?")
             .size(12.0)
             .color(TEXT_MUTED),
-        row![
-            type_card(
-                "SSH Server",
-                "Terminal, jump hosts, port forwarding",
-                true,
-                window_id
-            ),
-            type_card(
-                "Files / SFTP",
-                "Dual-pane file browser — coming soon",
-                false,
-                window_id
-            ),
+        column![
+            row![
+                type_card(
+                    Glyph::Server,
+                    "SSH Server",
+                    "Terminal, jump hosts, port forwarding",
+                    true,
+                    window_id,
+                ),
+                type_card(
+                    Glyph::Folder,
+                    "Files / SFTP",
+                    "Dual-pane file browser (coming soon)",
+                    false,
+                    window_id,
+                ),
+            ]
+            .spacing(theme::SPACE_3),
+            row![
+                type_card(
+                    Glyph::Boxes,
+                    "Kubernetes",
+                    "Clusters, pods, and logs (coming soon)",
+                    false,
+                    window_id,
+                ),
+                type_card(
+                    Glyph::Container,
+                    "Containers",
+                    "Docker and Podman hosts (coming soon)",
+                    false,
+                    window_id,
+                ),
+            ]
+            .spacing(theme::SPACE_3),
+            row![
+                type_card(
+                    Glyph::Database,
+                    "Databases",
+                    "SQL and Redis (coming soon)",
+                    false,
+                    window_id,
+                ),
+                type_card(
+                    Glyph::Workflow,
+                    "Workflows",
+                    "Chained operations (coming soon)",
+                    false,
+                    window_id,
+                ),
+            ]
+            .spacing(theme::SPACE_3),
         ]
-        .spacing(10.0),
-        row![
-            type_card(
-                "Kubernetes",
-                "Clusters, pods, and logs — coming soon",
-                false,
-                window_id
-            ),
-            type_card(
-                "Containers",
-                "Docker and Podman hosts — coming soon",
-                false,
-                window_id
-            ),
-        ]
-        .spacing(10.0),
-        row![
-            type_card("Databases", "SQL and Redis — coming soon", false, window_id),
-            type_card(
-                "Workflows",
-                "Chained operations — coming soon",
-                false,
-                window_id
-            ),
-        ]
-        .spacing(10.0),
+        .spacing(theme::SPACE_3),
     ]
-    .spacing(14.0)
-    .padding(20.0)
+    .spacing(theme::SPACE_4)
+    .padding(theme::SPACE_5)
     .width(Fill)
     .into()
 }
 
 /// A connection-type card. Live types are sunken wells with a hairline that
-/// warms toward the accent on hover; placeholders sit inert.
+/// warms toward the accent on hover; placeholders sit inert and muted.
 fn type_card<'a>(
+    glyph: Glyph,
     title: &'a str,
     description: &'a str,
     enabled: bool,
     window_id: window::Id,
 ) -> Element<'a, Message> {
-    let content = column![
-        text(title.to_owned())
-            .size(13.5)
-            .font(theme::ui_font(Weight::Medium))
-            .color(if enabled { TEXT } else { TEXT_MUTED }),
-        text(description.to_owned()).size(11.0).color(if enabled {
-            TEXT_MUTED
-        } else {
-            TEXT_FAINT
-        }),
+    let content = row![
+        icons::icon(
+            glyph,
+            16.0,
+            if enabled { theme::ACCENT } else { TEXT_FAINT },
+        ),
+        column![
+            text(title.to_owned())
+                .size(13.0)
+                .font(theme::ui_medium())
+                .color(if enabled { TEXT } else { TEXT_MUTED }),
+            text(description.to_owned()).size(11.0).color(if enabled {
+                TEXT_MUTED
+            } else {
+                TEXT_FAINT
+            }),
+        ]
+        .spacing(2.0),
     ]
-    .spacing(4.0);
+    .spacing(theme::SPACE_3)
+    .align_y(Alignment::Center);
 
     let card = button(content)
-        .style(move |_: &iced::Theme, status: button::Status| {
-            let hovered = matches!(status, button::Status::Hovered);
-            let pressed = matches!(status, button::Status::Pressed);
+        .style(move |_theme: &iced::Theme, status: button::Status| {
+            let (background, border_color) = if !enabled {
+                (None, Color::TRANSPARENT)
+            } else {
+                match status {
+                    button::Status::Hovered => (
+                        Some(iced::Background::Color(theme::SURFACE_HOVER)),
+                        theme::ACCENT,
+                    ),
+                    button::Status::Pressed => (
+                        Some(iced::Background::Color(theme::SURFACE_HOVER)),
+                        theme::BORDER_STRONG,
+                    ),
+                    button::Status::Active | button::Status::Disabled => (
+                        Some(iced::Background::Color(theme::SURFACE_INPUT)),
+                        theme::BORDER,
+                    ),
+                }
+            };
             button::Style {
+                background,
+                text_color: if enabled { TEXT } else { TEXT_FAINT },
                 border: Border {
                     width: 1.0,
-                    color: if !enabled {
-                        iced::Color {
-                            a: 0.0,
-                            ..theme::BORDER
-                        }
-                    } else if hovered {
-                        theme::ACCENT
-                    } else {
-                        theme::BORDER
-                    },
+                    color: border_color,
                     radius: theme::RADIUS_MD.into(),
                 },
-                background: if !enabled {
-                    None
-                } else if pressed {
-                    Some(iced::Background::Color(theme::SURFACE_HOVER))
-                } else {
-                    Some(iced::Background::Color(theme::SURFACE_INPUT))
-                },
-                text_color: if enabled { TEXT } else { TEXT_FAINT },
                 ..button::Style::default()
             }
         })
-        .padding(14.0)
+        .padding(theme::SPACE_3)
         .width(Fill);
     if enabled {
         card.on_press(wizard(WizardMessage::ChooseSsh, window_id))
@@ -177,8 +208,8 @@ fn form_step<'a>(
     };
 
     let mut body = column![header(title, window_id)]
-        .spacing(14.0)
-        .padding(20.0)
+        .spacing(theme::SPACE_4)
+        .padding(theme::SPACE_5)
         .width(Fill);
 
     body = body.push(field(
@@ -186,7 +217,7 @@ fn form_step<'a>(
         text_input("api-01", &form.name)
             .on_input(move |value| wizard(WizardMessage::NameChanged(value), window_id))
             .style(theme::input_style)
-            .padding([7.0, 11.0]),
+            .padding([8.0, 12.0]),
     ));
 
     body = body.push(field(
@@ -194,15 +225,17 @@ fn form_step<'a>(
         text_input("user@host:port or config alias", &form.target)
             .on_input(move |value| wizard(WizardMessage::TargetChanged(value), window_id))
             .style(theme::input_style)
-            .padding([7.0, 11.0]),
+            .padding([8.0, 12.0]),
     ));
 
     if !p.ssh_aliases.is_empty() {
-        let mut chips = row![text("From SSH config").size(11.0).color(TEXT_FAINT),].spacing(4.0);
+        let mut chips = row![text("From SSH config").size(11.0).color(TEXT_FAINT)]
+            .spacing(theme::SPACE_1)
+            .align_y(Alignment::Center);
         for alias in &p.ssh_aliases {
             chips = chips.push(
                 button(text(alias.clone()).size(10.5).font(theme::mono_font()))
-                    .style(theme::ghost_button)
+                    .style(theme::chip_button)
                     .padding([3.0, 8.0])
                     .on_press(wizard(WizardMessage::AliasPicked(alias.clone()), window_id)),
             );
@@ -210,7 +243,8 @@ fn form_step<'a>(
         body = body.push(
             Scrollable::new(chips)
                 .id(Id::new("wizard-aliases"))
-                .height(28.0)
+                .direction(theme::hidden_horizontal_scrollbar())
+                .height(Length::Fixed(26.0))
                 .width(Fill),
         );
     }
@@ -223,25 +257,25 @@ fn form_step<'a>(
             text_input("~/.ssh/id_ed25519", &form.key_path)
                 .on_input(move |value| wizard(WizardMessage::KeyPathChanged(value), window_id))
                 .style(theme::input_style)
-                .padding([7.0, 11.0]),
+                .padding([8.0, 12.0]),
         ));
         body = body.push(field(
             "Certificate path (optional)",
             text_input("-key.pub", &form.cert_path)
                 .on_input(move |value| wizard(WizardMessage::CertPathChanged(value), window_id))
                 .style(theme::input_style)
-                .padding([7.0, 11.0]),
+                .padding([8.0, 12.0]),
         ));
     }
 
     if matches!(form.auth_mode, AuthMode::Auto | AuthMode::Password) {
         body = body.push(field(
             "Password (this session only)",
-            text_input("••••••••", &form.password)
+            text_input("Session password", &form.password)
                 .secure(true)
                 .on_input(move |value| wizard(WizardMessage::PasswordChanged(value), window_id))
                 .style(theme::input_style)
-                .padding([7.0, 11.0]),
+                .padding([8.0, 12.0]),
         ));
         body = body.push(
             text("Passwords are never saved; the store keeps metadata only.")
@@ -254,30 +288,21 @@ fn form_step<'a>(
     body = body.push(test_row(form, testing, window_id));
 
     if let Some(error) = &wizard_state.error {
-        body = body.push(text(error.clone()).size(12.0).color(theme::DANGER));
+        body = body.push(widgets::error_message(error));
     }
 
     body = body.push(
         row![
             space::horizontal(),
-            button(text("Cancel").size(12.5))
-                .style(theme::ghost_button)
-                .padding([7.0, 12.0])
-                .on_press(wizard(WizardMessage::Cancel, window_id)),
-            button(text("Save").size(12.5).font(theme::ui_font(Weight::Medium)))
-                .style(theme::secondary_button)
-                .padding([7.0, 14.0])
-                .on_press(wizard(WizardMessage::Save, window_id)),
-            button(
-                text("Save & connect")
-                    .size(12.5)
-                    .font(theme::ui_font(Weight::Medium))
-            )
-            .style(theme::primary_button)
-            .padding([7.0, 14.0])
-            .on_press(wizard(WizardMessage::SaveAndConnect, window_id)),
+            widgets::ghost_button("Cancel", wizard(WizardMessage::Cancel, window_id)),
+            widgets::secondary_button("Save", wizard(WizardMessage::Save, window_id)),
+            widgets::primary_button(
+                "Save & connect",
+                wizard(WizardMessage::SaveAndConnect, window_id),
+            ),
         ]
-        .spacing(8.0),
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
     );
 
     body.into()
@@ -288,7 +313,7 @@ fn field<'a>(label: &str, input: impl Into<Element<'a, Message>>) -> Element<'a,
         text(label.to_owned()).size(11.5).color(TEXT_MUTED),
         input.into(),
     ]
-    .spacing(5.0)
+    .spacing(theme::SPACE_1)
     .width(Fill)
     .into()
 }
@@ -307,46 +332,19 @@ fn auth_mode_row(form: &ConnectionForm, window_id: window::Id) -> Element<'_, Me
         let active = form.auth_mode == mode;
         modes = modes.push(
             button(text(label.to_owned()).size(11.5).font(if active {
-                theme::ui_font(Weight::Medium)
+                theme::ui_medium()
             } else {
                 theme::ui_regular()
             }))
-            .style(move |_: &iced::Theme, status: button::Status| {
-                let hovered = matches!(status, button::Status::Hovered);
-                let pressed = matches!(status, button::Status::Pressed);
-                button::Style {
-                    border: Border {
-                        radius: theme::RADIUS_SM.into(),
-                        ..Border::default()
-                    },
-                    background: if active {
-                        Some(iced::Background::Color(theme::SURFACE_RAISED))
-                    } else if hovered {
-                        Some(iced::Background::Color(theme::SURFACE_HOVER))
-                    } else if pressed {
-                        Some(iced::Background::Color(theme::BORDER))
-                    } else {
-                        None
-                    },
-                    text_color: if active || hovered { TEXT } else { TEXT_MUTED },
-                    ..button::Style::default()
-                }
-            })
+            .style(theme::toggle_button(active))
             .padding([4.0, 10.0])
             .on_press(wizard(WizardMessage::AuthModeChanged(mode), window_id)),
         );
     }
 
     container(modes)
-        .padding(3.0)
-        .style(|_| container::Style {
-            background: Some(iced::Background::Color(theme::SURFACE_INPUT)),
-            border: Border {
-                radius: theme::RADIUS_MD.into(),
-                ..Border::default()
-            },
-            ..container::Style::default()
-        })
+        .padding(4.0)
+        .style(theme::sunken_panel)
         .into()
 }
 
@@ -357,45 +355,27 @@ const ENV_TAGS: [(EnvTag, &str); 3] = [
 ];
 
 fn env_row(form: &ConnectionForm, window_id: window::Id) -> Element<'_, Message> {
-    let mut tags = row![].spacing(4.0);
+    let mut tags = row![].spacing(theme::SPACE_1);
     for (tag, label) in ENV_TAGS {
         let active = form.env == Some(tag);
         let color = theme::env_tag_color(tag);
         tags = tags.push(
             button(
                 row![
-                    container("")
-                        .width(7.0)
-                        .height(7.0)
-                        .style(theme::dot(color)),
+                    widgets::status_dot(color, 10.0),
                     text(label.to_owned())
                         .size(11.5)
                         .font(if active {
-                            theme::ui_font(Weight::Medium)
+                            theme::ui_medium()
                         } else {
                             theme::ui_regular()
                         })
                         .color(if active { TEXT } else { TEXT_MUTED }),
                 ]
-                .spacing(6.0),
+                .spacing(6.0)
+                .align_y(Alignment::Center),
             )
-            .style(move |_: &iced::Theme, status: button::Status| {
-                let hovered = matches!(status, button::Status::Hovered);
-                button::Style {
-                    border: Border {
-                        radius: theme::RADIUS_SM.into(),
-                        ..Border::default()
-                    },
-                    background: if active {
-                        Some(iced::Background::Color(theme::SURFACE_RAISED))
-                    } else if hovered {
-                        Some(iced::Background::Color(theme::SURFACE_HOVER))
-                    } else {
-                        None
-                    },
-                    ..button::Style::default()
-                }
-            })
+            .style(theme::toggle_button(active))
             .padding([4.0, 10.0])
             // Clicking the active tag clears it.
             .on_press(wizard(
@@ -408,45 +388,55 @@ fn env_row(form: &ConnectionForm, window_id: window::Id) -> Element<'_, Message>
 }
 
 fn test_row(form: &ConnectionForm, testing: bool, window_id: window::Id) -> Element<'_, Message> {
+    let label = if testing {
+        "Testing..."
+    } else {
+        "Test connection"
+    };
     let test_button = button(
-        text(if testing {
-            "Testing…"
-        } else {
-            "Test connection"
-        })
-        .size(11.5),
+        row![
+            icons::raw(Glyph::Refresh, 12.0),
+            text(label.to_owned()).size(11.5),
+        ]
+        .spacing(6.0)
+        .align_y(Alignment::Center),
     )
     .style(theme::secondary_button)
-    .padding([4.0, 10.0]);
+    .padding([5.0, 10.0]);
     let test_button = if testing {
         test_button
     } else {
         test_button.on_press(wizard(WizardMessage::TestConnection, window_id))
     };
 
-    let mut result = row![test_button].spacing(10.0);
+    let mut result = row![test_button]
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center);
     match &form.test {
         TestState::Idle => {}
         TestState::Testing => {
-            result = result.push(
-                text("Waiting for the handshake…")
-                    .size(11.5)
-                    .color(TEXT_MUTED),
-            );
+            result = result
+                .push(icons::icon(Glyph::Connecting, 13.0, theme::WARNING))
+                .push(text("Waiting for handshake").size(11.5).color(TEXT_MUTED));
         }
         TestState::Ok(millis) => {
-            result = result.push(
-                text(format!("Connected in {millis} ms"))
-                    .size(11.5)
-                    .color(theme::SUCCESS),
-            );
+            result = result
+                .push(icons::icon(Glyph::Success, 13.0, theme::SUCCESS))
+                .push(
+                    text(format!("Connected in {millis} ms"))
+                        .size(11.5)
+                        .font(theme::mono_font())
+                        .color(theme::SUCCESS),
+                );
         }
         TestState::Failed(message) => {
-            result = result.push(
-                text(format!("Test failed: {message}"))
-                    .size(11.5)
-                    .color(theme::DANGER),
-            );
+            result = result
+                .push(icons::icon(Glyph::Failed, 13.0, theme::DANGER))
+                .push(
+                    text(format!("Test failed: {message}"))
+                        .size(11.5)
+                        .color(theme::DANGER),
+                );
         }
     }
     result.into()

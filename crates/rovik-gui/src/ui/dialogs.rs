@@ -1,72 +1,94 @@
 //! The bridge prompt dialogs and the empty-pane connection picker.
 
-use iced::font::Weight;
 use iced::widget::scrollable::Scrollable;
 use iced::widget::{Id, button, column, container, row, space, text, text_input};
 use iced::window;
-use iced::{Element, Fill};
+use iced::{Alignment, Element, Fill, Length};
 
 use crate::app::{self, Message, OverlayMessage, PickerMessage, ProjectMessage, PromptMessage};
 use crate::bridge::PromptKind;
 use crate::state::{AppState, ConnectionPickerState, ProjectState, PromptState};
+use crate::ui::icons::{self, Glyph};
 use crate::ui::overlay_message;
 use crate::ui::theme::{self, TEXT, TEXT_FAINT, TEXT_MUTED};
+use crate::ui::widgets;
 
 /// The prompt dialog for the oldest pending request.
 pub fn prompt_view<'a>(prompt: &'a PromptState, window_id: window::Id) -> Element<'a, Message> {
     let send =
         move |message: PromptMessage| Message::Project(window_id, ProjectMessage::Prompt(message));
 
-    let (title, body) = match &prompt.request.kind {
-        PromptKind::Password { user, host } => (
-            String::from("Password required"),
-            column![
-                text(format!("Enter the password for {user}@{host}.")).size(12.5),
-                answer_input(&prompt.inputs, 0, true, "Password", window_id),
-            ]
-            .spacing(12.0),
-        ),
-        PromptKind::Passphrase { path } => (
-            String::from("Passphrase required"),
-            column![
-                text("Enter the passphrase for the private key at").size(12.5),
-                text(path.to_owned())
-                    .size(11.5)
-                    .font(theme::mono_font())
-                    .color(TEXT_MUTED),
-                answer_input(&prompt.inputs, 0, true, "Passphrase", window_id),
-            ]
-            .spacing(8.0),
-        ),
-        PromptKind::KeyboardInteractive { challenge } => {
-            let mut body = column![].spacing(12.0);
-            if !challenge.instructions.is_empty() {
-                body = body.push(
-                    text(challenge.instructions.clone())
-                        .size(12.0)
+    let (glyph, icon_color, title, body): (Glyph, iced::Color, String, Element<'a, Message>) =
+        match &prompt.request.kind {
+            PromptKind::Password { user, host } => (
+                Glyph::Key,
+                theme::ACCENT,
+                String::from("Password required"),
+                column![
+                    text(format!("Enter the password for {user}@{host}."))
+                        .size(12.5)
                         .color(TEXT_MUTED),
-                );
+                    answer_input(&prompt.inputs, 0, true, "Password", window_id),
+                ]
+                .spacing(theme::SPACE_3)
+                .into(),
+            ),
+            PromptKind::Passphrase { path } => (
+                Glyph::Key,
+                theme::ACCENT,
+                String::from("Passphrase required"),
+                column![
+                    text("Enter the passphrase for the private key at")
+                        .size(12.5)
+                        .color(TEXT_MUTED),
+                    text(path.to_owned())
+                        .size(11.5)
+                        .font(theme::mono_font())
+                        .color(TEXT),
+                    answer_input(&prompt.inputs, 0, true, "Passphrase", window_id),
+                ]
+                .spacing(theme::SPACE_2)
+                .into(),
+            ),
+            PromptKind::KeyboardInteractive { challenge } => {
+                let mut body = column![].spacing(theme::SPACE_3);
+                if !challenge.instructions.is_empty() {
+                    body = body.push(
+                        text(challenge.instructions.clone())
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    );
+                }
+                for (index, field) in challenge.prompts.iter().enumerate() {
+                    body = body.push(
+                        column![
+                            text(field.text.clone()).size(11.5).color(TEXT_MUTED),
+                            answer_input(&prompt.inputs, index, !field.echo, "Response", window_id),
+                        ]
+                        .spacing(theme::SPACE_1),
+                    );
+                }
+                (
+                    Glyph::Lock,
+                    theme::ACCENT,
+                    String::from("Keyboard-interactive authentication"),
+                    body.into(),
+                )
             }
-            for (index, field) in challenge.prompts.iter().enumerate() {
-                body = body.push(
+            PromptKind::HostKey {
+                host,
+                port,
+                algorithm,
+                fingerprint,
+            } => {
+                (
+                    Glyph::Failed,
+                    theme::WARNING,
+                    String::from("Unknown host key"),
                     column![
-                        text(field.text.clone()).size(11.5).color(TEXT_MUTED),
-                        answer_input(&prompt.inputs, index, !field.echo, "Response", window_id),
-                    ]
-                    .spacing(5.0),
-                );
-            }
-            (String::from("Keyboard-interactive authentication"), body)
-        }
-        PromptKind::HostKey {
-            host,
-            port,
-            algorithm,
-            fingerprint,
-        } => (
-            String::from("Unknown host key"),
-            column![
-                text("The server presented a key that is not in your known_hosts file.").size(12.5),
+                text("The server presented a key that is not in your known_hosts file.")
+                    .size(12.5)
+                    .color(TEXT_MUTED),
                 container(
                     column![
                         detail_row("Host", &format!("{host}:{port}")),
@@ -75,59 +97,54 @@ pub fn prompt_view<'a>(prompt: &'a PromptState, window_id: window::Id) -> Elemen
                     ]
                     .spacing(6.0),
                 )
-                .padding(12.0)
+                .padding(theme::SPACE_3)
                 .width(Fill)
-                .style(theme::panel(theme::SURFACE_INPUT)),
+                .style(theme::sunken_panel),
                 text("Trust it only if you expect this key. Trusting appends it to known_hosts.")
                     .size(11.5)
                     .color(TEXT_MUTED),
             ]
-            .spacing(12.0),
-        ),
-    };
+                    .spacing(theme::SPACE_3)
+                    .into(),
+                )
+            }
+        };
 
-    let mut footer = row![space::horizontal()].spacing(8.0);
+    let title_row = row![
+        icons::icon(glyph, 16.0, icon_color),
+        text(title)
+            .size(15.5)
+            .font(theme::ui_semibold())
+            .color(TEXT),
+    ]
+    .spacing(theme::SPACE_2)
+    .align_y(Alignment::Center);
+
+    let mut footer = row![space::horizontal()]
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center);
     match &prompt.request.kind {
         PromptKind::HostKey { .. } => {
             footer = footer
-                .push(
-                    button(text("Reject").size(12.5))
-                        .style(theme::secondary_button)
-                        .padding([7.0, 14.0])
-                        .on_press(send(PromptMessage::RejectHostKey)),
-                )
-                .push(
-                    button(
-                        text("Trust")
-                            .size(12.5)
-                            .font(theme::ui_font(Weight::Medium)),
-                    )
-                    .style(theme::primary_button)
-                    .padding([7.0, 14.0])
-                    .on_press(send(PromptMessage::AcceptHostKey)),
-                );
+                .push(widgets::ghost_button("Cancel", send(PromptMessage::Cancel)))
+                .push(widgets::secondary_button(
+                    "Reject",
+                    send(PromptMessage::RejectHostKey),
+                ))
+                .push(widgets::primary_button(
+                    "Trust",
+                    send(PromptMessage::AcceptHostKey),
+                ));
         }
         _ => {
-            footer = footer.push(
-                button(text("OK").size(12.5).font(theme::ui_font(Weight::Medium)))
-                    .style(theme::primary_button)
-                    .padding([7.0, 16.0])
-                    .on_press(send(PromptMessage::Submit)),
-            );
+            footer = footer
+                .push(widgets::ghost_button("Cancel", send(PromptMessage::Cancel)))
+                .push(widgets::primary_button("OK", send(PromptMessage::Submit)));
         }
     }
-    footer = footer.push(
-        button(text("Cancel").size(12.5))
-            .style(theme::ghost_button)
-            .padding([7.0, 12.0])
-            .on_press(send(PromptMessage::Cancel)),
-    );
 
     column![
-        text(title)
-            .size(15.5)
-            .font(theme::ui_font(Weight::Semibold))
-            .color(TEXT),
+        title_row,
         container("")
             .height(1.0)
             .width(Fill)
@@ -135,8 +152,8 @@ pub fn prompt_view<'a>(prompt: &'a PromptState, window_id: window::Id) -> Elemen
         body,
         footer,
     ]
-    .spacing(14.0)
-    .padding(20.0)
+    .spacing(theme::SPACE_4)
+    .padding(theme::SPACE_5)
     .width(Fill)
     .into()
 }
@@ -162,7 +179,7 @@ fn answer_input<'a>(
             ProjectMessage::Prompt(PromptMessage::Submit),
         ))
         .style(theme::input_style)
-        .padding([7.0, 11.0]);
+        .padding([8.0, 12.0]);
     if secure {
         input.secure(true).into()
     } else {
@@ -199,37 +216,93 @@ pub fn picker_view<'a>(
     let entries = app::picker_entries(state, p, &picker.filter);
     let selected = picker.selected.min(entries.len().saturating_sub(1));
 
-    let mut list = column![].spacing(2.0);
-    for (index, (label, sub, _)) in entries.iter().enumerate() {
-        let active = index == selected;
-        list = list.push(
-            button(
-                row![
-                    text(label.clone()).size(12.5).color(TEXT),
-                    space::horizontal(),
-                    text(sub.clone())
-                        .size(10.5)
-                        .font(theme::mono_font())
-                        .color(TEXT_FAINT),
-                ]
-                .spacing(12.0),
-            )
-            .style(move |palette, status| theme::row_button(palette, status, active))
+    let list: Element<'a, Message> = if entries.is_empty() {
+        let empty = column![
+            container(icons::icon(Glyph::Search, 18.0, TEXT_FAINT))
+                .width(Length::Fixed(40.0))
+                .height(Length::Fixed(40.0))
+                .center_x(Length::Fixed(40.0))
+                .center_y(Length::Fixed(40.0))
+                .style(theme::icon_badge),
+            text("No matching connections").size(12.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_2)
+        .align_x(Alignment::Center);
+        container(empty)
             .width(Fill)
-            .padding([6.0, 10.0])
-            .on_press(send(PickerMessage::Activate(index))),
-        );
-    }
-    if entries.is_empty() {
-        list = list.push(text("No matching connections").size(12.0).color(TEXT_FAINT));
-    }
+            .height(260.0)
+            .center_x(Fill)
+            .center_y(Fill)
+            .into()
+    } else {
+        let mut list = column![].spacing(2.0).width(Fill);
+        for (index, (label, sub, _)) in entries.iter().enumerate() {
+            let active = index == selected;
+            list = list.push(
+                button(
+                    row![
+                        text(label.clone()).size(12.5).color(TEXT),
+                        space::horizontal(),
+                        text(sub.clone())
+                            .size(10.5)
+                            .font(theme::mono_font())
+                            .color(TEXT_FAINT),
+                    ]
+                    .spacing(theme::SPACE_3)
+                    .align_y(Alignment::Center),
+                )
+                .style(move |palette, status| theme::row_button(palette, status, active))
+                .width(Fill)
+                .padding([6.0, 10.0])
+                .on_press(send(PickerMessage::Activate(index))),
+            );
+        }
+        Scrollable::new(list)
+            .id(Id::new("picker-list"))
+            .direction(theme::vertical_scrollbar())
+            .style(theme::scrollable_style)
+            .height(260.0)
+            .width(Fill)
+            .into()
+    };
 
-    column![
+    let title = row![
+        icons::icon(Glyph::Terminal, 16.0, TEXT_MUTED),
         text("Connect to")
             .size(15.5)
-            .font(theme::ui_font(Weight::Semibold))
+            .font(theme::ui_semibold())
             .color(TEXT),
-        text_input("Filter…", &picker.filter)
+    ]
+    .spacing(theme::SPACE_2)
+    .align_y(Alignment::Center);
+
+    let hints = row![
+        row![
+            widgets::kbd_glyph(Glyph::ArrowUp),
+            widgets::kbd_glyph(Glyph::ArrowDown),
+            text("navigate").size(11.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_1)
+        .align_y(Alignment::Center),
+        row![
+            widgets::kbd("Enter"),
+            text("connect").size(11.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_1)
+        .align_y(Alignment::Center),
+        row![
+            widgets::kbd("Esc"),
+            text("close").size(11.0).color(TEXT_FAINT),
+        ]
+        .spacing(theme::SPACE_1)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(theme::SPACE_3)
+    .align_y(Alignment::Center);
+
+    column![
+        title,
+        text_input("Filter connections", &picker.filter)
             .on_input(move |value| send(PickerMessage::FilterChanged(value)))
             .on_submit(send(PickerMessage::Activate(selected)))
             .style(theme::input_style)
@@ -238,19 +311,11 @@ pub fn picker_view<'a>(
             .height(1.0)
             .width(Fill)
             .style(theme::panel(theme::BORDER)),
-        Scrollable::new(list)
-            .id(Id::new("picker-list"))
-            .height(260.0)
-            .width(Fill),
-        row![
-            text("↑↓ navigate").size(11.0).color(TEXT_FAINT),
-            text("Enter connect").size(11.0).color(TEXT_FAINT),
-            text("Esc close").size(11.0).color(TEXT_FAINT),
-        ]
-        .spacing(14.0),
+        list,
+        hints,
     ]
-    .spacing(10.0)
-    .padding(14.0)
+    .spacing(theme::SPACE_4)
+    .padding(theme::SPACE_5)
     .width(Fill)
     .into()
 }

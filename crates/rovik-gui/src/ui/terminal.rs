@@ -7,17 +7,20 @@
 //! the grid actually changed.
 
 use iced::widget::text::{Rich, Span, Wrapping};
-use iced::widget::{Column, button, column, container, row, space, text};
+use iced::widget::{Column, column, container, row, text};
 use iced::window;
-use iced::{Background, Border, Color, Element, Fill, Length};
+use iced::{Alignment, Background, Color, Element, Fill, Length, Padding};
 
 use rio_vt::crosswords::grid::Indexed;
 use rio_vt::crosswords::square::{Square, Wide};
 use rio_vt::crosswords::style::StyleFlags;
 
 use crate::app::{Message, ProjectMessage};
+use crate::state::PaletteAction;
 use crate::terminal::{CellRun, RenderedRows, TermStatus, TerminalSession};
-use crate::ui::theme::{self, ACCENT, DANGER, TERM_BACKGROUND, TERM_LINE_HEIGHT, TERM_SIZE};
+use crate::ui::icons::{self, Glyph};
+use crate::ui::theme::{self, TERM_BACKGROUND, TERM_LINE_HEIGHT, TERM_SIZE};
+use crate::ui::widgets::{self, IconTone};
 use crate::workspace::PaneId;
 
 /// A render-merge key: two adjacent cells merge into one span when their
@@ -136,6 +139,11 @@ fn run_key_for(
 }
 
 /// The terminal pane view for one slot.
+///
+/// The outer container is the bounds probe target queried for PTY sizing, so
+/// the grid stays flush inside it: any inner padding would let cell rows or
+/// columns overflow the measured area. `.clip(true)` keeps stale rows from
+/// painting outside the rounded body while a resize is in flight.
 pub fn view<'a>(
     session: &'a TerminalSession,
     slot: PaneId,
@@ -150,46 +158,52 @@ pub fn view<'a>(
     let body: Element<'a, Message> = match &session.status {
         TermStatus::Connecting => connecting_body(session),
         TermStatus::Connected => rows_body(rows),
-        TermStatus::Closed => footer_body(rows, "Session closed", session, slot, window_id),
-        TermStatus::Failed(message) => footer_body(rows, message, session, slot, window_id),
+        TermStatus::Closed => footer_body(rows, false, "Session closed", session, slot, window_id),
+        TermStatus::Failed(message) => footer_body(rows, true, message, session, slot, window_id),
     };
 
     container(body)
         .id(theme::term_container_id(slot))
         .width(Fill)
         .height(Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(TERM_BACKGROUND)),
-            border: Border {
-                width: 1.0,
-                color: if focused { ACCENT } else { Color::TRANSPARENT },
-                radius: theme::RADIUS_MD.into(),
-            },
-            ..container::Style::default()
-        })
+        .clip(true)
+        .style(theme::pane_body(focused, TERM_BACKGROUND))
         .into()
 }
 
 fn connecting_body<'a>(session: &'a TerminalSession) -> Element<'a, Message> {
-    container(
-        column![
-            row![
-                text("Connecting to ").size(12.5).color(theme::TEXT_MUTED),
-                text(session.target.clone())
-                    .size(12.5)
-                    .font(theme::mono_font())
-                    .color(theme::TEXT),
-            ]
-            .spacing(4),
-            text("Waiting for the server…")
-                .size(11.5)
-                .color(theme::TEXT_FAINT),
-        ]
-        .spacing(8),
-    )
-    .center_x(Fill)
-    .center_y(Fill)
-    .into()
+    let badge = container(icons::icon(Glyph::Connecting, 20.0, theme::WARNING))
+        .width(Length::Fixed(44.0))
+        .height(Length::Fixed(44.0))
+        .center_x(Length::Fixed(44.0))
+        .center_y(Length::Fixed(44.0))
+        .style(theme::icon_badge);
+    let content = column![
+        badge,
+        text("Connecting")
+            .size(14.0)
+            .font(theme::ui_medium())
+            .color(theme::TEXT),
+        text(session.target.clone())
+            .size(12.0)
+            .font(theme::mono_font())
+            .color(theme::TEXT_MUTED)
+            .align_x(Alignment::Center),
+        text("Waiting for the server...")
+            .size(11.5)
+            .color(theme::TEXT_FAINT)
+            .align_x(Alignment::Center),
+    ]
+    .spacing(theme::SPACE_2)
+    .align_x(Alignment::Center);
+
+    container(content)
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(Padding::from([theme::SPACE_5, theme::SPACE_5]))
+        .into()
 }
 
 fn rows_body<'a>(rows: &'a [Vec<CellRun>]) -> Element<'a, Message> {
@@ -246,47 +260,81 @@ fn rich<'a>(spans: Vec<Span<'a>>) -> Rich<'a, (), Message> {
         .width(Length::Shrink)
 }
 
+/// The terminal output plus a status footer for closed and failed sessions.
+/// Retry and Close are icon-only controls with tooltips; failure messages use
+/// the danger tint, a clean close stays muted.
 fn footer_body<'a>(
     rows: &'a [Vec<CellRun>],
+    failed: bool,
     message: &'a str,
     session: &'a TerminalSession,
     slot: PaneId,
     window_id: window::Id,
 ) -> Element<'a, Message> {
-    let mut actions = row![].spacing(6);
+    let (glyph, color) = if failed {
+        (Glyph::Failed, theme::DANGER)
+    } else {
+        (Glyph::Disconnected, theme::TEXT_MUTED)
+    };
+
+    let mut actions = row![].spacing(2.0).align_y(Alignment::Center);
     if session.saved.is_some() {
-        actions = actions.push(
-            button(text("Retry").size(11.5))
-                .style(theme::secondary_button)
-                .padding([3.0, 10.0])
-                .on_press(Message::Project(
-                    window_id,
-                    ProjectMessage::TerminalRetry { slot },
-                )),
-        );
+        actions = actions.push(widgets::icon_button(
+            Glyph::Refresh,
+            Message::Project(window_id, ProjectMessage::TerminalRetry { slot }),
+            "Retry connection",
+            None,
+            IconTone::Neutral,
+            theme::COMPACT_BUTTON,
+        ));
     }
-    actions = actions.push(
-        button(text("Close").size(11.5))
-            .style(theme::ghost_button)
-            .padding([3.0, 8.0])
-            .on_press(Message::Project(window_id, ProjectMessage::CloseSlot(slot))),
-    );
+    actions = actions.push(widgets::icon_button(
+        Glyph::Close,
+        Message::Project(window_id, ProjectMessage::CloseSlot(slot)),
+        "Close pane",
+        PaletteAction::ClosePane.shortcut_hint(),
+        IconTone::Neutral,
+        theme::COMPACT_BUTTON,
+    ));
+
+    let footer = container(
+        row![
+            icons::icon(glyph, 12.0, color),
+            text(message.to_owned())
+                .size(11.5)
+                .color(if failed {
+                    theme::DANGER
+                } else {
+                    theme::TEXT_MUTED
+                })
+                .wrapping(Wrapping::WordOrGlyph)
+                .width(Fill),
+            actions,
+        ]
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            top: theme::SPACE_1,
+            right: theme::SPACE_2,
+            bottom: theme::SPACE_1,
+            left: 10.0,
+        }),
+    )
+    .width(Fill)
+    .style(theme::panel(theme::SURFACE));
 
     container(
         column![
             rows_body(rows),
-            container(
-                row![
-                    text(message).size(11.5).color(DANGER),
-                    space::horizontal(),
-                    actions,
-                ]
-                .spacing(8)
-                .padding([4, 10])
-            )
-            .style(theme::panel(theme::SURFACE)),
+            container("")
+                .height(1.0)
+                .width(Fill)
+                .style(theme::panel(theme::BORDER)),
+            footer,
         ]
         .spacing(0.0),
     )
+    .width(Fill)
+    .height(Fill)
     .into()
 }

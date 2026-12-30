@@ -38,6 +38,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rio-vt = { version = "0.6", default-features = false }
 iced = { version = "0.14", features = ["tokio", "selector"] }
+iced_fonts = { version = "0.3", default-features = false, features = ["lucide"] }
 aes-gcm = "0.11"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "kdf", "password-hash", "zeroize"] }
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }

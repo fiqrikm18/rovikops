@@ -16,6 +16,7 @@ use rovik_store::{AuthMode, Inventory, Project, Store, Unlocked};
 
 use crate::bridge::PromptRequest;
 use crate::terminal::TerminalSession;
+use crate::ui::theme;
 use crate::workspace::layout::{self, SavedWindow};
 use crate::workspace::{PaneId, WorkspaceTab};
 
@@ -276,7 +277,7 @@ impl PaletteAction {
     /// and is built by the palette's action list, which needs the inventory.
     pub fn static_label(&self) -> Option<&'static str> {
         match self {
-            Self::NewConnection => Some("New connection…"),
+            Self::NewConnection => Some("New connection"),
             Self::NewTab => Some("New tab"),
             Self::CloseTab => Some("Close tab"),
             Self::SplitRight => Some("Split right"),
@@ -376,6 +377,11 @@ pub struct ProjectState {
     pub selection: SidebarSelection,
     /// Sidebar section expansion.
     pub sections: SidebarSections,
+    /// Sidebar width in logical pixels, clamped to the theme's allowed range
+    /// and persisted in the layout file.
+    pub sidebar_width: f32,
+    /// Whether the sidebar resize handle is being dragged.
+    pub sidebar_resizing: bool,
     /// The pane the empty-pane picker targets, by slot id.
     pub picker_slot: Option<PaneId>,
     /// Pending bridge prompts, oldest first. The first entry is shown.
@@ -392,6 +398,7 @@ impl ProjectState {
         let mut drawer_open = false;
         let mut tags = HashMap::new();
         let mut next_slot_id = 1;
+        let mut sidebar_width = theme::SIDEBAR_WIDTH;
 
         if let Some(saved) = saved {
             for saved_tab in &saved.tabs {
@@ -403,6 +410,7 @@ impl ProjectState {
             active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));
             drawer_open = saved.drawer_open;
             tags = saved.tags;
+            sidebar_width = theme::clamp_sidebar_width(saved.sidebar_width);
         }
         if tabs.is_empty() {
             tabs.push(WorkspaceTab::new("Terminal 1", next_slot_id));
@@ -423,6 +431,8 @@ impl ProjectState {
             tags,
             selection: SidebarSelection::None,
             sections: SidebarSections::default(),
+            sidebar_width,
+            sidebar_resizing: false,
             picker_slot: None,
             prompts: Vec::new(),
             next_slot_id,
@@ -586,6 +596,7 @@ impl AppState {
                         window.state.active_tab,
                         window.state.drawer_open,
                         &window.state.tags,
+                        window.state.sidebar_width,
                     )
                 })
                 .collect(),

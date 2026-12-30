@@ -5,13 +5,15 @@
 //! window closes when a project opens; re-opening it is not offered because
 //! project windows carry their own "new window" actions.
 
-use iced::font::Weight;
+use iced::widget::tooltip::Position;
 use iced::widget::{Row, button, column, container, row, space, text, text_input};
-use iced::{Element, Fill};
+use iced::{Alignment, Element, Fill};
 
 use crate::app::{LauncherMessage, Message};
 use crate::state::{AppState, LauncherMode, LauncherState, Startup};
+use crate::ui::icons::{self, Glyph};
 use crate::ui::theme::{self, TEXT, TEXT_FAINT, TEXT_MUTED};
+use crate::ui::widgets;
 
 /// The launcher window's view.
 pub fn view(state: &AppState) -> Element<'_, Message> {
@@ -46,12 +48,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn card_frame<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content.into())
         .width(520.0)
-        .padding(28.0)
+        .padding(theme::SPACE_5)
         .style(theme::elevated_panel(theme::SURFACE))
         .into()
 }
 
-/// The wordmark: "Rovik" with an accent period — the one bold moment.
+/// The wordmark: "Rovik" with an accent period - the one bold moment.
 fn wordmark() -> Element<'static, Message> {
     row![
         text("Rovik")
@@ -71,16 +73,23 @@ fn header(title: String, subtitle: String) -> Element<'static, Message> {
     column![
         text(title)
             .size(18.0)
-            .font(theme::ui_font(Weight::Semibold))
+            .font(theme::ui_semibold())
             .color(TEXT),
         text(subtitle).size(12.5).color(TEXT_MUTED),
     ]
-    .spacing(5.0)
+    .spacing(theme::SPACE_1)
     .into()
 }
 
-fn field_label(label: &str) -> Element<'_, Message> {
+fn field_label(label: &str) -> Element<'static, Message> {
     text(label.to_owned()).size(12.0).color(TEXT_MUTED).into()
+}
+
+fn field<'a>(label: &str, input: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    column![field_label(label), input.into()]
+        .spacing(theme::SPACE_1)
+        .width(Fill)
+        .into()
 }
 
 fn password_input<'a>(
@@ -94,30 +103,7 @@ fn password_input<'a>(
         .on_input(on_input)
         .on_submit(on_submit)
         .style(theme::input_style)
-        .padding([7.0, 11.0])
-        .into()
-}
-
-fn primary_button(label: &str, message: Message) -> Element<'_, Message> {
-    button(text(label.to_owned()).size(13.0).font(theme::ui_medium()))
-        .style(theme::primary_button)
-        .padding([7.0, 14.0])
-        .on_press(message)
-        .into()
-}
-
-fn ghost_button(label: &str, message: Message) -> Element<'_, Message> {
-    button(text(label.to_owned()).size(13.0))
-        .style(theme::ghost_button)
-        .padding([7.0, 12.0])
-        .on_press(message)
-        .into()
-}
-
-fn error_line(error: &str) -> Element<'_, Message> {
-    text(error.to_owned())
-        .size(12.0)
-        .color(theme::DANGER)
+        .padding([8.0, 12.0])
         .into()
 }
 
@@ -128,64 +114,65 @@ fn projects_card<'a>(state: &'a AppState, launcher: &'a LauncherState) -> Elemen
             .size(13.0)
             .color(TEXT_MUTED),
     ]
-    .spacing(6.0);
+    .spacing(theme::SPACE_2);
 
-    body = body.push(space::vertical().height(14.0));
+    body = body.push(space::vertical().height(theme::SPACE_4));
 
-    let mut rows = column![].spacing(4.0);
+    let mut rows = column![].spacing(theme::SPACE_1);
     let projects = state.projects();
     if projects.is_empty() {
         rows = rows.push(
             column![
-                text("No projects yet.").size(13.0).color(TEXT_MUTED),
+                text("No projects yet").size(13.0).color(TEXT_MUTED),
                 text("Create one to start connecting to your servers.")
                     .size(12.0)
                     .color(TEXT_FAINT),
             ]
-            .spacing(3.0)
-            .padding([10.0, 2.0]),
+            .spacing(theme::SPACE_1)
+            .padding([theme::SPACE_3, theme::SPACE_1]),
         );
     }
     for project in projects {
-        let lock = project.password_hash.is_some().then(|| {
-            text("password")
-                .size(10.5)
-                .font(theme::mono_font())
-                .color(TEXT_FAINT)
-        });
+        let mut content = row![
+            icons::icon(Glyph::Folder, 14.0, TEXT_MUTED),
+            text(project.name.clone()).size(13.5).color(TEXT),
+            space::horizontal(),
+        ]
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center);
+        if project.password_hash.is_some() {
+            content = content.push(widgets::with_tooltip(
+                icons::icon(Glyph::Lock, 13.0, TEXT_FAINT),
+                "Password protected",
+                None,
+                Position::Right,
+            ));
+        }
         rows = rows.push(
-            button(
-                row![
-                    text(project.name.clone()).size(13.5).color(TEXT),
-                    space::horizontal(),
-                    lock,
-                ]
-                .spacing(8.0),
-            )
-            .width(Fill)
-            .padding([9.0, 12.0])
-            .style(move |palette, status| theme::row_button(palette, status, false))
-            .on_press(Message::Launcher(LauncherMessage::OpenProject(project.id))),
+            button(content)
+                .width(Fill)
+                .padding([8.0, 12.0])
+                .style(move |palette, status| theme::row_button(palette, status, false))
+                .on_press(Message::Launcher(LauncherMessage::OpenProject(project.id))),
         );
     }
     body = body.push(rows);
 
     if let Some(error) = &launcher.error {
-        body = body
-            .push(space::vertical().height(8.0))
-            .push(error_line(error));
+        body = body.push(widgets::error_message(error));
     }
 
-    body = body.push(space::vertical().height(16.0)).push(
+    body = body.push(space::vertical().height(theme::SPACE_4)).push(
         row![
-            primary_button(
+            widgets::primary_button(
                 "New project",
                 Message::Launcher(LauncherMessage::StartNewProject)
             ),
             space::horizontal(),
-            ghost_button("Quit", Message::Quit),
+            widgets::ghost_button("Quit", Message::Quit),
         ]
-        .spacing(8.0),
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
     );
 
     card_frame(body)
@@ -196,36 +183,32 @@ fn new_project_card(launcher: &LauncherState) -> Element<'_, Message> {
         String::from("New project"),
         String::from("Projects group connections and workspaces.")
     )]
-    .spacing(18.0);
+    .spacing(theme::SPACE_4);
 
-    body = body.push(
-        column![
-            field_label("Name"),
-            text_input("prod-infra", &launcher.new_project_name)
-                .on_input(|value| {
-                    Message::Launcher(LauncherMessage::NewProjectNameChanged(value))
-                })
-                .on_submit(Message::Launcher(LauncherMessage::CreateProject))
-                .style(theme::input_style)
-                .padding([7.0, 11.0]),
-        ]
-        .spacing(5.0),
-    );
+    body = body.push(field(
+        "Name",
+        text_input("prod-infra", &launcher.new_project_name)
+            .on_input(|value| Message::Launcher(LauncherMessage::NewProjectNameChanged(value)))
+            .on_submit(Message::Launcher(LauncherMessage::CreateProject))
+            .style(theme::input_style)
+            .padding([8.0, 12.0]),
+    ));
 
     if let Some(error) = &launcher.error {
-        body = body.push(error_line(error));
+        body = body.push(widgets::error_message(error));
     }
 
     body = body.push(
         row![
-            primary_button("Create", Message::Launcher(LauncherMessage::CreateProject)),
+            widgets::primary_button("Create", Message::Launcher(LauncherMessage::CreateProject)),
             space::horizontal(),
-            ghost_button(
+            widgets::ghost_button(
                 "Cancel",
                 Message::Launcher(LauncherMessage::CancelNewProject)
             ),
         ]
-        .spacing(8.0),
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
     );
 
     card_frame(body)
@@ -243,33 +226,32 @@ fn project_password_card<'a>(
         .map(|project| project.name.clone())
         .unwrap_or_default();
 
-    let subtitle = format!("“{name}” is locked with a password.");
-    let mut body = column![header(String::from("Protected project"), subtitle)].spacing(18.0);
+    let subtitle = format!("{name} is locked with a password.");
+    let mut body =
+        column![header(String::from("Protected project"), subtitle)].spacing(theme::SPACE_4);
 
-    body = body.push(
-        column![
-            field_label("Password"),
-            password_input(
-                "Password",
-                &launcher.password,
-                |value| Message::Launcher(LauncherMessage::PasswordChanged(value)),
-                Message::Launcher(LauncherMessage::UnlockProject),
-            ),
-        ]
-        .spacing(5.0),
-    );
+    body = body.push(field(
+        "Password",
+        password_input(
+            "Password",
+            &launcher.password,
+            |value| Message::Launcher(LauncherMessage::PasswordChanged(value)),
+            Message::Launcher(LauncherMessage::UnlockProject),
+        ),
+    ));
 
     if let Some(error) = &launcher.error {
-        body = body.push(error_line(error));
+        body = body.push(widgets::error_message(error));
     }
 
     body = body.push(
         row![
-            primary_button("Unlock", Message::Launcher(LauncherMessage::UnlockProject)),
+            widgets::primary_button("Unlock", Message::Launcher(LauncherMessage::UnlockProject)),
             space::horizontal(),
-            ghost_button("Cancel", Message::Launcher(LauncherMessage::BackToProjects)),
+            widgets::ghost_button("Cancel", Message::Launcher(LauncherMessage::BackToProjects)),
         ]
-        .spacing(8.0),
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
     );
 
     card_frame(body)
@@ -280,32 +262,30 @@ fn unlock_card(launcher: &LauncherState) -> Element<'_, Message> {
         String::from("Unlock inventory"),
         String::from("The saved-connection vault is password protected.")
     )]
-    .spacing(18.0);
+    .spacing(theme::SPACE_4);
 
-    body = body.push(
-        column![
-            field_label("Master password"),
-            password_input(
-                "Master password",
-                &launcher.password,
-                |value| Message::Launcher(LauncherMessage::PasswordChanged(value)),
-                Message::Launcher(LauncherMessage::UnlockMaster),
-            ),
-        ]
-        .spacing(5.0),
-    );
+    body = body.push(field(
+        "Master password",
+        password_input(
+            "Master password",
+            &launcher.password,
+            |value| Message::Launcher(LauncherMessage::PasswordChanged(value)),
+            Message::Launcher(LauncherMessage::UnlockMaster),
+        ),
+    ));
 
     if let Some(error) = &launcher.error {
-        body = body.push(error_line(error));
+        body = body.push(widgets::error_message(error));
     }
 
     body = body.push(
         row![
-            primary_button("Unlock", Message::Launcher(LauncherMessage::UnlockMaster)),
+            widgets::primary_button("Unlock", Message::Launcher(LauncherMessage::UnlockMaster)),
             space::horizontal(),
-            ghost_button("Quit", Message::Quit),
+            widgets::ghost_button("Quit", Message::Quit),
         ]
-        .spacing(8.0),
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
     );
 
     card_frame(body)
@@ -321,41 +301,46 @@ fn setup_card(launcher: &LauncherState, legacy: bool) -> Element<'_, Message> {
         String::from("Set master password"),
         subtitle.to_owned()
     )]
-    .spacing(18.0);
+    .spacing(theme::SPACE_4);
 
     body = body.push(
         column![
-            field_label("Password"),
-            text_input("Password", &launcher.password)
-                .secure(true)
-                .on_input(|value| Message::Launcher(LauncherMessage::PasswordChanged(value)))
-                .style(theme::input_style)
-                .padding([7.0, 11.0]),
-            field_label("Confirm"),
-            text_input("Confirm password", &launcher.confirm)
-                .secure(true)
-                .on_input(|value| Message::Launcher(LauncherMessage::ConfirmChanged(value)))
-                .on_submit(Message::Launcher(LauncherMessage::SetupMaster))
-                .style(theme::input_style)
-                .padding([7.0, 11.0]),
+            field(
+                "Password",
+                text_input("Password", &launcher.password)
+                    .secure(true)
+                    .on_input(|value| Message::Launcher(LauncherMessage::PasswordChanged(value)))
+                    .style(theme::input_style)
+                    .padding([8.0, 12.0]),
+            ),
+            field(
+                "Confirm",
+                text_input("Confirm password", &launcher.confirm)
+                    .secure(true)
+                    .on_input(|value| Message::Launcher(LauncherMessage::ConfirmChanged(value)))
+                    .on_submit(Message::Launcher(LauncherMessage::SetupMaster))
+                    .style(theme::input_style)
+                    .padding([8.0, 12.0]),
+            ),
         ]
-        .spacing(5.0),
+        .spacing(theme::SPACE_3),
     );
 
     if let Some(error) = &launcher.error {
-        body = body.push(error_line(error));
+        body = body.push(widgets::error_message(error));
     }
 
     body = body.push(
         row![
-            primary_button(
+            widgets::primary_button(
                 "Create vault",
                 Message::Launcher(LauncherMessage::SetupMaster)
             ),
             space::horizontal(),
-            ghost_button("Quit", Message::Quit),
+            widgets::ghost_button("Quit", Message::Quit),
         ]
-        .spacing(8.0),
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
     );
 
     card_frame(body)
@@ -368,20 +353,22 @@ fn error_card<'a>(
 ) -> Element<'a, Message> {
     let mut body = column![header(
         String::from("Inventory unavailable"),
-        message.to_owned()
+        String::from("The saved-connection vault could not be opened.")
     )]
-    .spacing(18.0);
+    .spacing(theme::SPACE_4);
 
-    let mut actions: Row<'_, Message> = row![].spacing(8.0);
+    body = body.push(widgets::error_message(message));
+
+    let mut actions: Row<'_, Message> = row![].spacing(theme::SPACE_2);
     if retry {
-        actions = actions.push(primary_button(
+        actions = actions.push(widgets::primary_button(
             "Retry",
             Message::Launcher(LauncherMessage::StoreRetry),
         ));
     }
     actions = actions
         .push(space::horizontal())
-        .push(ghost_button("Quit", Message::Quit));
+        .push(widgets::ghost_button("Quit", Message::Quit));
     body = body.push(actions);
 
     card_frame(body)

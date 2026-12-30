@@ -6,6 +6,7 @@
 //! own controls act.
 
 pub mod dialogs;
+pub mod icons;
 pub mod keys;
 pub mod launcher;
 pub mod palette;
@@ -13,6 +14,7 @@ pub mod panes;
 pub mod project;
 pub mod terminal;
 pub mod theme;
+pub mod widgets;
 pub mod wizard;
 
 use iced::widget::{Stack, container, mouse_area};

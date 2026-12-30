@@ -7,7 +7,7 @@
 
 use iced::widget::pane_grid::{self, Axis, Direction, DragEvent, ResizeEvent};
 use iced::widget::selector;
-use iced::{Element, Size, Subscription, Task, keyboard, window};
+use iced::{Element, Size, Subscription, Task, keyboard, mouse, window};
 use keyboard::key::Named;
 use keyboard::{Event as KeyboardEvent, Key, Modifiers};
 
@@ -131,6 +131,12 @@ pub enum ProjectMessage {
     DrawerToggled,
     /// Clear the jobs log.
     JobsCleared,
+    /// Begin dragging the sidebar resize handle.
+    SidebarResizeStarted,
+    /// The pointer moved to this window-relative x while dragging the handle.
+    SidebarResized(f32),
+    /// Finish a sidebar drag and persist the new width.
+    SidebarResizeEnded,
     /// A message for the open overlay.
     Overlay(OverlayMessage),
     /// A message for the pending bridge prompt dialog.
@@ -830,6 +836,26 @@ fn update_project(
             state.windows[window_index].state.jobs.clear();
             Task::none()
         }
+        ProjectMessage::SidebarResizeStarted => {
+            state.windows[window_index].state.sidebar_resizing = true;
+            Task::none()
+        }
+        ProjectMessage::SidebarResized(x) => {
+            let p = &mut state.windows[window_index].state;
+            if p.sidebar_resizing {
+                p.sidebar_width = theme::sidebar_width_from_pointer(x);
+            }
+            Task::none()
+        }
+        ProjectMessage::SidebarResizeEnded => {
+            let p = &mut state.windows[window_index].state;
+            if !p.sidebar_resizing {
+                return Task::none();
+            }
+            p.sidebar_resizing = false;
+            state.save_workspace();
+            request_terminal_sizes(state, window_id)
+        }
         ProjectMessage::Overlay(message) => update_overlay(state, window_index, message),
         ProjectMessage::Prompt(message) => update_prompt(state, window_index, message),
         ProjectMessage::CloseOverlay => {
@@ -1284,7 +1310,7 @@ fn connect(
             ConnectTarget::Saved(id) => SidebarSelection::Connection(*id),
             ConnectTarget::Alias(alias) => SidebarSelection::Alias(alias.clone()),
         };
-        p.push_job(format!("Connecting to {display}…"), JobKind::Info);
+        p.push_job(format!("Connecting to {display}..."), JobKind::Info);
     }
 
     let key = state.next_bridge_key();
@@ -1372,7 +1398,7 @@ fn retry_terminal(state: &mut AppState, window_index: usize, slot: PaneId) -> Ta
             return Task::none();
         }
         p.input_mode = InputMode::Terminal;
-        p.push_job(format!("Reconnecting to {display}…"), JobKind::Info);
+        p.push_job(format!("Reconnecting to {display}..."), JobKind::Info);
     }
     request_terminal_sizes(state, window_id)
 }
@@ -2120,7 +2146,7 @@ pub fn title(state: &AppState, window_id: window::Id) -> String {
     }
     state
         .window(window_id)
-        .map(|window| format!("{} — Rovik", window.state.project_name))
+        .map(|window| format!("{} - Rovik", window.state.project_name))
         .unwrap_or_else(|| String::from("Rovik"))
 }
 
@@ -2133,6 +2159,15 @@ pub fn subscription(state: &AppState) -> Subscription<Message> {
         window::close_requests().map(Message::WindowCloseRequested),
         window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
     ];
+    // Pointer motion and release only matter while a sidebar drag is active,
+    // so the raw event listener exists only for the duration of a drag.
+    if state
+        .windows
+        .iter()
+        .any(|window| window.state.sidebar_resizing)
+    {
+        subscriptions.push(iced::event::listen_with(sidebar_resize_event));
+    }
     for window in &state.windows {
         for (_, _, session) in window.state.terminals() {
             if session.status.is_live() {
@@ -2148,4 +2183,26 @@ pub fn subscription(state: &AppState) -> Subscription<Message> {
         }
     }
     Subscription::batch(subscriptions)
+}
+
+/// Maps raw pointer events to sidebar-drag messages while a resize handle is
+/// held. `listen_with` reports captured events too, so a widget under the
+/// cursor cannot swallow the release that ends the drag.
+fn sidebar_resize_event(
+    event: iced::Event,
+    _status: iced::event::Status,
+    window_id: window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::Project(
+            window_id,
+            ProjectMessage::SidebarResized(position.x),
+        )),
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+        | iced::Event::Window(window::Event::Unfocused) => Some(Message::Project(
+            window_id,
+            ProjectMessage::SidebarResizeEnded,
+        )),
+        _ => None,
+    }
 }

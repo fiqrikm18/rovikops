@@ -110,6 +110,14 @@ pub struct SavedWindow {
     pub drawer_open: bool,
     /// Connection id to environment tag, for sidebar colour coding.
     pub tags: HashMap<u64, EnvTag>,
+    /// Sidebar width in logical pixels. Older files omit the field and
+    /// restore the default width.
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: f32,
+}
+
+fn default_sidebar_width() -> f32 {
+    crate::ui::theme::SIDEBAR_WIDTH
 }
 
 /// The whole saved workspace: one entry per open project window.
@@ -146,6 +154,7 @@ pub fn capture_window(
     active_tab: usize,
     drawer_open: bool,
     tags: &HashMap<u64, EnvTag>,
+    sidebar_width: f32,
 ) -> SavedWindow {
     SavedWindow {
         project_id,
@@ -153,6 +162,7 @@ pub fn capture_window(
         active_tab,
         drawer_open,
         tags: tags.clone(),
+        sidebar_width,
     }
 }
 
@@ -442,6 +452,7 @@ mod tests {
                 active_tab: 0,
                 drawer_open: true,
                 tags: HashMap::from([(9, EnvTag::Prod)]),
+                sidebar_width: 312.0,
             }],
         };
 
@@ -460,5 +471,21 @@ mod tests {
         )
         .unwrap();
         assert!(load(&path).is_none());
+    }
+
+    #[test]
+    fn saved_window_without_sidebar_width_uses_default() {
+        let mut value = serde_json::to_value(SavedWindow {
+            project_id: 1,
+            tabs: Vec::new(),
+            active_tab: 0,
+            drawer_open: false,
+            tags: HashMap::new(),
+            sidebar_width: 240.0,
+        })
+        .unwrap();
+        value.as_object_mut().unwrap().remove("sidebar_width");
+        let window: SavedWindow = serde_json::from_value(value).unwrap();
+        assert_eq!(window.sidebar_width, crate::ui::theme::SIDEBAR_WIDTH);
     }
 }

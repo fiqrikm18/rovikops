@@ -17,6 +17,7 @@ path = "src/main.rs"
 rovik-ssh = { path = "../rovik-ssh" }
 rovik-store = { path = "../rovik-store" }
 iced = { workspace = true }
+iced_fonts = { workspace = true }
 rio-vt = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
