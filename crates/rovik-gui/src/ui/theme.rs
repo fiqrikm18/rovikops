@@ -1,13 +1,13 @@
 //! Theme tokens, bundled fonts, and terminal colour mapping.
 //!
-//! One dark palette drives the whole chrome, layered from the window base up
-//! through rail surfaces to raised controls and sunken input wells. UI text is
-//! IBM Plex Sans; the monospace faces (JetBrains Mono) are reserved for
-//! terminal grids, SSH targets, aliases, counts, and shortcut hints - places
-//! where monospace carries meaning. Icons come from the bundled Lucide icon
-//! font and are mapped through [`super::icons`]. Radius, spacing, shadow, and
-//! control styles are tokens every view builds from, so the same detail is
-//! never done two ways.
+//! The palette follows JetBrains New UI dark: graphite panels over a darker
+//! editor canvas, one blue accent, blue-tinted selection, and hairline
+//! borders. UI text is IBM Plex Sans; the monospace faces (JetBrains Mono) are
+//! reserved for terminal grids, SSH targets, aliases, counts, and shortcut
+//! hints - places where monospace carries meaning. Icons come from the bundled
+//! Lucide icon font and are mapped through [`super::icons`]. Radius, spacing,
+//! shadow, and control styles are tokens every view builds from, so the same
+//! detail is never done two ways.
 
 use rio_vt::config::colors::{AnsiColor, ColorRgb, NamedColor};
 
@@ -22,40 +22,40 @@ use iced::{Background, Border, Color, Font, Pixels, Shadow, Theme, Vector};
 
 // Colours
 
-/// Window base and primary canvas - the deepest layer; content wells sit on it.
-pub const BACKGROUND: Color = rgb(0x16, 0x18, 0x1d);
-/// Rail surfaces: sidebar, top bar, tab bar, jobs drawer, status bar.
-pub const SURFACE: Color = rgb(0x1d, 0x20, 0x26);
-/// Hovered rows, hovered controls, and active tabs.
-pub const SURFACE_HOVER: Color = rgb(0x26, 0x2a, 0x32);
-/// Selected rows and raised controls.
-pub const SURFACE_RAISED: Color = rgb(0x2e, 0x33, 0x3c);
-/// Sunken wells: text inputs, keyboard hints, and the terminal grid.
-pub const SURFACE_INPUT: Color = rgb(0x12, 0x14, 0x19);
+/// Window base, editor/terminal canvas, tool-window stripe, and input wells.
+pub const BACKGROUND: Color = rgb(0x1e, 0x1f, 0x22);
+/// Toolbar, sidebar panel, tab strip, bottom tool window, status bar, dialogs.
+pub const SURFACE: Color = rgb(0x2b, 0x2d, 0x30);
+/// Hovered rows, buttons, and tabs; hairlines and dividers.
+pub const SURFACE_HOVER: Color = rgb(0x39, 0x3b, 0x40);
+/// Pressed controls, secondary buttons, and strong borders.
+pub const SURFACE_RAISED: Color = rgb(0x43, 0x45, 0x4a);
+/// Sunken inputs, keycaps, and wells; shares the editor canvas tone.
+pub const SURFACE_INPUT: Color = rgb(0x1e, 0x1f, 0x22);
 /// Hairline borders and dividers.
-pub const BORDER: Color = rgb(0x2a, 0x2e, 0x37);
-/// Stronger borders: hovered controls, card edges, selected rows.
-pub const BORDER_STRONG: Color = rgb(0x3a, 0x40, 0x4b);
+pub const BORDER: Color = rgb(0x39, 0x3b, 0x40);
+/// Stronger borders: inputs, cards, modal edges, secondary buttons.
+pub const BORDER_STRONG: Color = rgb(0x43, 0x45, 0x4a);
 /// Primary text.
-pub const TEXT: Color = rgb(0xe4, 0xe7, 0xee);
-/// Secondary text: row subtitles, hints, section labels.
-pub const TEXT_MUTED: Color = rgb(0x99, 0xa0, 0xac);
-/// Tertiary text: placeholders and faint metadata.
-pub const TEXT_FAINT: Color = rgb(0x65, 0x6c, 0x78);
-/// Accent: focus rings, active indicators, links.
-pub const ACCENT: Color = rgb(0x5f, 0x9d, 0xff);
-/// Primary button base; white text clears contrast on it.
-pub const ACCENT_DEEP: Color = rgb(0x3a, 0x6f, 0xe6);
+pub const TEXT: Color = rgb(0xdf, 0xe1, 0xe5);
+/// Secondary text: row subtitles, hints, inactive tabs, muted icons.
+pub const TEXT_MUTED: Color = rgb(0x9d, 0xa0, 0xa8);
+/// Tertiary text: placeholders, disabled labels, empty hints.
+pub const TEXT_FAINT: Color = rgb(0x6f, 0x73, 0x7a);
+/// Accent: focus borders, active indicators, primary actions.
+pub const ACCENT: Color = rgb(0x35, 0x74, 0xf0);
 /// Primary button hover.
-pub const ACCENT_HOVER: Color = rgb(0x4f, 0x80, 0xf0);
+pub const ACCENT_HOVER: Color = rgb(0x3d, 0x78, 0xf2);
 /// Primary button pressed.
-pub const ACCENT_PRESSED: Color = rgb(0x31, 0x5c, 0xc4);
+pub const ACCENT_PRESSED: Color = rgb(0x2c, 0x5f, 0xd0);
+/// Selected rows, tabs, and active segmented controls.
+pub const SELECTION: Color = rgb(0x2e, 0x43, 0x6e);
 /// Success states.
-pub const SUCCESS: Color = rgb(0x3f, 0xb9, 0x50);
+pub const SUCCESS: Color = rgb(0x57, 0x96, 0x5c);
 /// Warning states.
-pub const WARNING: Color = rgb(0xd2, 0x99, 0x22);
+pub const WARNING: Color = rgb(0xe2, 0xa0, 0x3f);
 /// Error and destructive states.
-pub const DANGER: Color = rgb(0xf8, 0x51, 0x49);
+pub const DANGER: Color = rgb(0xdb, 0x5c, 0x5c);
 
 // Spacing, radii, and sizes
 
@@ -71,40 +71,44 @@ pub const SPACE_4: f32 = 16.0;
 pub const SPACE_5: f32 = 24.0;
 
 /// Radius for keycaps, badges, and small chips.
-pub const RADIUS_XS: f32 = 4.0;
-/// Radius for rows, buttons, inputs, and tabs.
-pub const RADIUS_SM: f32 = 6.0;
-/// Radius for cards, modals, panes, and the terminal grid.
-pub const RADIUS_MD: f32 = 8.0;
+pub const RADIUS_XS: f32 = 2.0;
+/// Radius for rows, buttons, inputs, tabs, and tooltips.
+pub const RADIUS_SM: f32 = 4.0;
+/// Radius for cards, modals, and icon badges.
+pub const RADIUS_MD: f32 = 6.0;
 /// Fully rounded pill radius.
 pub const RADIUS_FULL: f32 = 999.0;
 
-/// Default sidebar width in logical pixels.
+/// Default sidebar width in logical pixels, including the tool-window stripe.
 pub const SIDEBAR_WIDTH: f32 = 280.0;
 /// Narrowest the sidebar may be dragged.
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
 /// Widest the sidebar may be dragged.
 pub const SIDEBAR_MAX_WIDTH: f32 = 360.0;
+/// Width of the left tool-window icon stripe.
+pub const TOOL_WINDOW_STRIPE_WIDTH: f32 = 32.0;
+/// Height of a sidebar tool-window header row.
+pub const TOOL_WINDOW_HEADER_HEIGHT: f32 = 32.0;
 /// Hit area of the sidebar resize handle; the hairline is centred inside it.
 pub const SIDEBAR_HANDLE_WIDTH: f32 = 3.0;
-/// Top bar height.
-pub const TOP_BAR_HEIGHT: f32 = 44.0;
+/// Main toolbar height.
+pub const TOP_BAR_HEIGHT: f32 = 40.0;
 /// Tab bar height.
-pub const TAB_BAR_HEIGHT: f32 = 38.0;
+pub const TAB_BAR_HEIGHT: f32 = 36.0;
 /// Height of a pane title bar row.
-pub const PANE_TITLE_HEIGHT: f32 = 32.0;
-/// Square icon-button size in the top bar and toolbar rows.
+pub const PANE_TITLE_HEIGHT: f32 = 30.0;
+/// Square icon-button size in the main toolbar.
 pub const TOOLBAR_BUTTON: f32 = 28.0;
-/// Square icon-button size in pane title bars and compact rows.
+/// Square icon-button size in tool windows, pane title bars, and compact rows.
 pub const COMPACT_BUTTON: f32 = 24.0;
 /// Status bar height.
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
-/// Jobs drawer height when expanded.
+/// Jobs tool-window height when expanded.
 pub const DRAWER_HEIGHT: f32 = 180.0;
-/// Jobs drawer header height.
+/// Jobs tool-window header height.
 pub const DRAWER_COLLAPSED_HEIGHT: f32 = 28.0;
-/// Gap between panes in the grid and around the pane viewport.
-pub const PANE_SPACING: f32 = 8.0;
+/// Hairline gutter between panes in the grid.
+pub const PANE_SPACING: f32 = 1.0;
 
 // Fonts
 
@@ -253,6 +257,25 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb8(r, g, b)
 }
 
+/// Blend `from` toward `to` by `amount` in `0.0..=1.0`, for hover tints.
+fn mix(from: Color, to: Color, amount: f32) -> Color {
+    let t = amount.clamp(0.0, 1.0);
+    Color::from_rgb(
+        from.r + (to.r - from.r) * t,
+        from.g + (to.g - from.g) * t,
+        from.b + (to.b - from.b) * t,
+    )
+}
+
+const fn top_radius(radius: f32) -> Radius {
+    Radius {
+        top_left: radius,
+        top_right: radius,
+        bottom_right: 0.0,
+        bottom_left: 0.0,
+    }
+}
+
 // Terminal colours
 
 /// The 16-colour ANSI palette (Dracula-based), indexed 0..=15.
@@ -276,11 +299,11 @@ pub const ANSI_16: [Color; 16] = [
 ];
 
 /// Terminal foreground colour.
-pub const TERM_FOREGROUND: Color = rgb(0xf8, 0xf8, 0xf2);
-/// Terminal grid background.
-pub const TERM_BACKGROUND: Color = rgb(0x17, 0x1a, 0x20);
+pub const TERM_FOREGROUND: Color = TEXT;
+/// Terminal grid background; matches the editor canvas.
+pub const TERM_BACKGROUND: Color = BACKGROUND;
 /// Block-cursor colour.
-pub const TERM_CURSOR: Color = rgb(0xc0, 0xc6, 0xd0);
+pub const TERM_CURSOR: Color = TEXT;
 
 /// Map a `rio-vt` colour onto an iced colour.
 pub fn ansi_color(color: &AnsiColor) -> Color {
@@ -326,11 +349,7 @@ fn named_color(named: NamedColor) -> Color {
 
 /// Mix a colour 50% toward the terminal background, approximating DIM.
 fn dim(color: Color) -> Color {
-    Color::from_rgb(
-        (color.r * 0.5 + TERM_BACKGROUND.r * 0.5).clamp(0.0, 1.0),
-        (color.g * 0.5 + TERM_BACKGROUND.g * 0.5).clamp(0.0, 1.0),
-        (color.b * 0.5 + TERM_BACKGROUND.b * 0.5).clamp(0.0, 1.0),
-    )
+    mix(color, TERM_BACKGROUND, 0.5)
 }
 
 fn indexed_color(index: u8) -> Color {
@@ -371,7 +390,7 @@ pub fn panel(color: Color) -> impl Fn(&Theme) -> container::Style + 'static {
     }
 }
 
-/// A raised modal or launcher card: card radius, hairline, soft shadow.
+/// A raised modal, popup, or launcher card: card radius, hairline, soft shadow.
 /// Elevation comes from the shadow; the hairline keeps an edge in reduced
 /// contrast and forced-colors situations.
 pub fn elevated_panel(color: Color) -> impl Fn(&Theme) -> container::Style + 'static {
@@ -379,7 +398,7 @@ pub fn elevated_panel(color: Color) -> impl Fn(&Theme) -> container::Style + 'st
         background: Some(Background::Color(color)),
         border: Border {
             width: 1.0,
-            color: BORDER,
+            color: BORDER_STRONG,
             radius: RADIUS_MD.into(),
         },
         shadow: Shadow {
@@ -387,17 +406,17 @@ pub fn elevated_panel(color: Color) -> impl Fn(&Theme) -> container::Style + 'st
                 a: 0.45,
                 ..Color::BLACK
             },
-            offset: Vector::new(0.0, 12.0),
-            blur_radius: 40.0,
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 24.0,
         },
         ..container::Style::default()
     }
 }
 
-/// The tooltip surface: raised fill, hairline, tight radius, small shadow.
+/// The tooltip surface: panel fill, strong hairline, tight radius, small shadow.
 pub fn tooltip_panel(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE_RAISED)),
+        background: Some(Background::Color(SURFACE)),
         border: Border {
             width: 1.0,
             color: BORDER_STRONG,
@@ -419,7 +438,7 @@ pub fn tooltip_panel(_theme: &Theme) -> container::Style {
 /// A keyboard keycap or inline chip background.
 pub fn kbd_panel(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE_INPUT)),
+        background: Some(Background::Color(BACKGROUND)),
         border: Border {
             width: 1.0,
             color: BORDER,
@@ -429,28 +448,20 @@ pub fn kbd_panel(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Pane title bar: top-rounded rail surface sitting above the pane body.
+/// Pane title bar: flat rail surface sitting above the pane body.
 pub fn pane_title_bar(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SURFACE)),
-        border: Border {
-            radius: Radius {
-                top_left: RADIUS_MD,
-                top_right: RADIUS_MD,
-                bottom_right: 0.0,
-                bottom_left: 0.0,
-            },
-            ..Border::default()
-        },
         ..container::Style::default()
     }
 }
 
-/// Pane body surface: bottom-rounded well with a focus ring when focused.
+/// Pane body surface: canvas well with a focus ring when focused and a hairline
+/// border otherwise.
 ///
-/// The title bar above supplies the top edge, so only the bottom corners are
-/// rounded; the 1 px border is always present and only changes colour so
-/// focusing a pane never shifts terminal cell metrics.
+/// The 1 px border is always present and only changes colour, so focusing a
+/// pane never shifts terminal cell metrics. Its top edge doubles as the
+/// hairline under the pane title bar.
 pub fn pane_body(
     focused: bool,
     background: Color,
@@ -459,13 +470,8 @@ pub fn pane_body(
         background: Some(Background::Color(background)),
         border: Border {
             width: 1.0,
-            color: if focused { ACCENT } else { Color::TRANSPARENT },
-            radius: Radius {
-                top_left: 0.0,
-                top_right: 0.0,
-                bottom_right: RADIUS_MD,
-                bottom_left: RADIUS_MD,
-            },
+            color: if focused { ACCENT } else { BORDER },
+            radius: 0.0.into(),
         },
         ..container::Style::default()
     }
@@ -480,7 +486,7 @@ pub fn pane_grid_style(_theme: &Theme) -> pane_grid::Style {
             border: Border {
                 width: 2.0,
                 color: ACCENT,
-                radius: RADIUS_MD.into(),
+                radius: RADIUS_SM.into(),
             },
         },
         picked_split: pane_grid::Line {
@@ -578,16 +584,15 @@ pub fn scrollable_style(_theme: &Theme, status: scrollable::Status) -> scrollabl
 
 // Control styles
 
-/// The text-input style: sunken well, hairline border that turns accent on
-/// focus.
+/// The text-input style: dark well, strong hairline that turns accent on focus.
 pub fn input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let border = match status {
         text_input::Status::Focused { .. } => ACCENT,
-        text_input::Status::Hovered | text_input::Status::Active => BORDER,
+        text_input::Status::Hovered | text_input::Status::Active => BORDER_STRONG,
         text_input::Status::Disabled => BORDER,
     };
     text_input::Style {
-        background: Background::Color(SURFACE_INPUT),
+        background: Background::Color(BACKGROUND),
         border: Border {
             width: 1.0,
             color: border,
@@ -600,10 +605,58 @@ pub fn input_style(_theme: &Theme, status: text_input::Status) -> text_input::St
     }
 }
 
+/// Borderless search field embedded in the command palette's search row.
+pub fn palette_search_input(_theme: &Theme, _status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: TEXT_FAINT,
+        placeholder: TEXT_FAINT,
+        value: TEXT,
+        selection: Color { a: 0.35, ..ACCENT },
+    }
+}
+
+/// Search row at the top of the command palette popup: editor-canvas fill with
+/// top corners rounded to sit one pixel inside the modal border.
+pub fn palette_search_bar(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BACKGROUND)),
+        border: Border {
+            radius: Radius {
+                top_left: RADIUS_MD - 1.0,
+                top_right: RADIUS_MD - 1.0,
+                bottom_right: 0.0,
+                bottom_left: 0.0,
+            },
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Footer hint strip at the bottom of the command palette popup: editor-canvas
+/// fill with bottom corners rounded to sit one pixel inside the modal border.
+pub fn palette_footer(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BACKGROUND)),
+        border: Border {
+            radius: Radius {
+                top_left: 0.0,
+                top_right: 0.0,
+                bottom_right: RADIUS_MD - 1.0,
+                bottom_left: RADIUS_MD - 1.0,
+            },
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
 /// The primary button: solid accent, white text and icons.
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (background, text_color) = match status {
-        button::Status::Active => (ACCENT_DEEP, Color::WHITE),
+        button::Status::Active => (ACCENT, Color::WHITE),
         button::Status::Hovered => (ACCENT_HOVER, Color::WHITE),
         button::Status::Pressed => (ACCENT_PRESSED, Color::WHITE),
         button::Status::Disabled => (SURFACE_HOVER, TEXT_FAINT),
@@ -619,21 +672,17 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// The secondary button: raised surface with a hairline border.
+/// The secondary button: raised surface with a strong hairline border.
 pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (background, border_color) = match status {
-        button::Status::Active => (SURFACE_HOVER, BORDER),
-        button::Status::Hovered => (SURFACE_RAISED, BORDER_STRONG),
-        button::Status::Pressed => (BORDER, BORDER_STRONG),
-        button::Status::Disabled => (SURFACE_INPUT, BORDER),
+    let (background, border_color, text_color) = match status {
+        button::Status::Active => (SURFACE_RAISED, BORDER_STRONG, TEXT),
+        button::Status::Hovered => (mix(SURFACE_RAISED, TEXT, 0.08), BORDER_STRONG, TEXT),
+        button::Status::Pressed => (SURFACE_HOVER, BORDER_STRONG, TEXT),
+        button::Status::Disabled => (SURFACE_HOVER, BORDER, TEXT_FAINT),
     };
     button::Style {
         background: Some(Background::Color(background)),
-        text_color: if matches!(status, button::Status::Disabled) {
-            TEXT_FAINT
-        } else {
-            TEXT
-        },
+        text_color,
         border: Border {
             width: 1.0,
             color: border_color,
@@ -648,7 +697,7 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (background, text_color) = match status {
         button::Status::Active => (None, TEXT_MUTED),
         button::Status::Hovered => (Some(Background::Color(SURFACE_HOVER)), TEXT),
-        button::Status::Pressed => (Some(Background::Color(BORDER)), TEXT),
+        button::Status::Pressed => (Some(Background::Color(SURFACE_RAISED)), TEXT),
         button::Status::Disabled => (None, TEXT_FAINT),
     };
     button::Style {
@@ -684,31 +733,25 @@ pub fn danger_text_button(_theme: &Theme, status: button::Status) -> button::Sty
     }
 }
 
-/// A sidebar or list row button: flat until hovered, raised with an accent
-/// hairline when selected (selected doubles as the focus/active state).
+/// A sidebar or list row button: flat until hovered, blue-tinted when selected.
 pub fn row_button(_theme: &Theme, status: button::Status, selected: bool) -> button::Style {
-    let (background, border_color) = if selected {
-        (
-            Some(Background::Color(SURFACE_RAISED)),
-            Color { a: 0.55, ..ACCENT },
-        )
+    let (background, text_color) = if matches!(status, button::Status::Disabled) {
+        (None, TEXT_FAINT)
+    } else if selected {
+        (Some(Background::Color(SELECTION)), TEXT)
     } else {
         match status {
-            button::Status::Hovered => (Some(Background::Color(SURFACE_HOVER)), BORDER),
-            button::Status::Pressed => (Some(Background::Color(BORDER)), BORDER_STRONG),
-            button::Status::Active | button::Status::Disabled => (None, Color::TRANSPARENT),
+            button::Status::Hovered => (Some(Background::Color(SURFACE_HOVER)), TEXT),
+            button::Status::Pressed => (Some(Background::Color(SURFACE_RAISED)), TEXT),
+            button::Status::Active | button::Status::Disabled => (None, TEXT),
         }
     };
     button::Style {
         background,
-        text_color: if matches!(status, button::Status::Disabled) {
-            TEXT_FAINT
-        } else {
-            TEXT
-        },
+        text_color,
         border: Border {
             width: 1.0,
-            color: border_color,
+            color: Color::TRANSPARENT,
             radius: RADIUS_SM.into(),
         },
         ..button::Style::default()
@@ -718,10 +761,10 @@ pub fn row_button(_theme: &Theme, status: button::Status, selected: bool) -> but
 /// A small outlined chip button, for alias chips and filter tokens.
 pub fn chip_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (background, border_color, text_color) = match status {
-        button::Status::Active => (SURFACE_INPUT, BORDER, TEXT_MUTED),
+        button::Status::Active => (BACKGROUND, BORDER, TEXT_MUTED),
         button::Status::Hovered => (SURFACE_HOVER, BORDER_STRONG, TEXT),
-        button::Status::Pressed => (BORDER, BORDER_STRONG, TEXT),
-        button::Status::Disabled => (SURFACE_INPUT, BORDER, TEXT_FAINT),
+        button::Status::Pressed => (SURFACE_RAISED, BORDER_STRONG, TEXT),
+        button::Status::Disabled => (BACKGROUND, BORDER, TEXT_FAINT),
     };
     button::Style {
         background: Some(Background::Color(background)),
@@ -736,7 +779,7 @@ pub fn chip_button(_theme: &Theme, status: button::Status) -> button::Style {
 }
 
 /// A tab's select button: the active tab sits on its container fill, while an
-/// inactive tab lights up as a hovered pill.
+/// inactive tab lights up as a hovered surface.
 pub fn tab_select_button(
     active: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
@@ -755,10 +798,82 @@ pub fn tab_select_button(
                 if active {
                     None
                 } else {
-                    Some(Background::Color(BORDER))
+                    Some(Background::Color(SURFACE_RAISED))
                 },
                 TEXT,
             ),
+            button::Status::Disabled => (None, TEXT_FAINT),
+        };
+        button::Style {
+            background,
+            text_color,
+            border: Border {
+                radius: top_radius(RADIUS_SM),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// A tab's shell: the active tab uses the editor canvas tone with top-rounded
+/// corners and a bottom accent indicator added by the view; inactive tabs stay
+/// transparent on the tab strip surface.
+pub fn tab_surface(active: bool) -> impl Fn(&Theme) -> container::Style + 'static {
+    move |_| container::Style {
+        background: active.then_some(Background::Color(BACKGROUND)),
+        border: Border {
+            radius: top_radius(RADIUS_SM),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// A segmented-control or toggle-chip option: blue-tinted when selected, quiet
+/// otherwise. Used by the wizard's auth-mode and environment pickers.
+pub fn toggle_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
+    move |_theme, status| {
+        let (background, text_color) = if active {
+            match status {
+                button::Status::Hovered => {
+                    (Some(Background::Color(mix(SELECTION, ACCENT, 0.15))), TEXT)
+                }
+                button::Status::Pressed => (Some(Background::Color(ACCENT_PRESSED)), Color::WHITE),
+                button::Status::Active => (Some(Background::Color(SELECTION)), TEXT),
+                button::Status::Disabled => (Some(Background::Color(SURFACE_HOVER)), TEXT_FAINT),
+            }
+        } else {
+            match status {
+                button::Status::Hovered => (Some(Background::Color(SURFACE_HOVER)), TEXT),
+                button::Status::Pressed => (Some(Background::Color(SURFACE_RAISED)), TEXT),
+                button::Status::Disabled => (None, TEXT_FAINT),
+                button::Status::Active => (None, TEXT_MUTED),
+            }
+        };
+        button::Style {
+            background,
+            text_color,
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// A left tool-window stripe button. Inactive buttons rest transparent on the
+/// stripe; the active one inherits the stripe fill and switches its glyph to
+/// primary text, with the accent bar drawn beside it by the view.
+pub fn tool_window_button(
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
+    move |_theme, status| {
+        let (background, text_color) = match status {
+            button::Status::Active => (None, if selected { TEXT } else { TEXT_MUTED }),
+            button::Status::Hovered => (Some(Background::Color(SURFACE_HOVER)), TEXT),
+            button::Status::Pressed => (Some(Background::Color(SURFACE_RAISED)), TEXT),
             button::Status::Disabled => (None, TEXT_FAINT),
         };
         button::Style {
@@ -773,58 +888,28 @@ pub fn tab_select_button(
     }
 }
 
-/// A tab's shell: active tabs are raised with top-rounded corners and a
-/// bottom accent indicator added by the view; inactive tabs stay transparent.
-pub fn tab_surface(active: bool) -> impl Fn(&Theme) -> container::Style + 'static {
-    move |_| container::Style {
-        background: active.then_some(Background::Color(SURFACE_HOVER)),
-        border: Border {
-            radius: Radius {
-                top_left: RADIUS_SM,
-                top_right: RADIUS_SM,
-                bottom_right: 0.0,
-                bottom_left: 0.0,
-            },
-            ..Border::default()
-        },
-        ..container::Style::default()
-    }
-}
-
-/// A segmented-control or toggle-chip option: raised when selected, quiet
-/// otherwise. Used by the wizard's auth-mode and environment pickers.
-pub fn toggle_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
-    move |_theme, status| {
-        let (background, text_color) = if active {
-            (
-                Some(Background::Color(match status {
-                    button::Status::Hovered => SURFACE_HOVER,
-                    button::Status::Pressed => BORDER_STRONG,
-                    button::Status::Active | button::Status::Disabled => SURFACE_RAISED,
-                })),
-                if matches!(status, button::Status::Disabled) {
-                    TEXT_FAINT
-                } else {
-                    TEXT
-                },
-            )
+/// The toolbar command trigger: a dark search-style field with a strong
+/// hairline that warms to the accent on hover.
+pub fn command_trigger(_theme: &Theme, status: button::Status) -> button::Style {
+    let (background, border_color) = match status {
+        button::Status::Active => (BACKGROUND, BORDER_STRONG),
+        button::Status::Hovered => (BACKGROUND, ACCENT),
+        button::Status::Pressed => (SURFACE_HOVER, ACCENT),
+        button::Status::Disabled => (BACKGROUND, BORDER),
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: if matches!(status, button::Status::Disabled) {
+            TEXT_FAINT
         } else {
-            match status {
-                button::Status::Hovered => (Some(Background::Color(SURFACE_HOVER)), TEXT),
-                button::Status::Pressed => (Some(Background::Color(BORDER)), TEXT),
-                button::Status::Disabled => (None, TEXT_FAINT),
-                button::Status::Active => (None, TEXT_MUTED),
-            }
-        };
-        button::Style {
-            background,
-            text_color,
-            border: Border {
-                radius: RADIUS_SM.into(),
-                ..Border::default()
-            },
-            ..button::Style::default()
-        }
+            TEXT_MUTED
+        },
+        border: Border {
+            width: 1.0,
+            color: border_color,
+            radius: RADIUS_SM.into(),
+        },
+        ..button::Style::default()
     }
 }
 
@@ -850,14 +935,14 @@ pub fn error_banner(_theme: &Theme) -> container::Style {
     }
 }
 
-/// A circular icon badge used by centered empty states.
+/// A rounded icon badge used by centered empty states.
 pub fn icon_badge(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE_HOVER)),
+        background: Some(Background::Color(SURFACE)),
         border: Border {
             width: 1.0,
-            color: BORDER,
-            radius: RADIUS_FULL.into(),
+            color: BORDER_STRONG,
+            radius: RADIUS_MD.into(),
         },
         ..container::Style::default()
     }
@@ -866,11 +951,11 @@ pub fn icon_badge(_theme: &Theme) -> container::Style {
 /// A sunken well with a hairline: segmented-control tracks and detail cards.
 pub fn sunken_panel(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE_INPUT)),
+        background: Some(Background::Color(BACKGROUND)),
         border: Border {
             width: 1.0,
             color: BORDER,
-            radius: RADIUS_MD.into(),
+            radius: RADIUS_SM.into(),
         },
         ..container::Style::default()
     }

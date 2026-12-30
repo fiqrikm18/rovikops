@@ -19,7 +19,8 @@ use crate::bridge::{self, BridgeEvent, PromptAnswer, PromptKind, PromptRequest};
 use crate::state::{
     AppState, CellMetrics, ConnectTarget, ConnectionForm, ConnectionPickerState, EnvTag, InputMode,
     JobKind, LauncherMode, LauncherState, Overlay, PaletteAction, PaletteState, ProjectState,
-    ProjectWindow, PromptState, SidebarSelection, Startup, TestState, WizardState, WizardStep,
+    ProjectWindow, PromptState, SidebarSection, SidebarSelection, Startup, TestState, WizardState,
+    WizardStep,
 };
 use crate::terminal::TermStatus;
 use crate::terminal::TerminalSession;
@@ -87,8 +88,8 @@ pub enum LauncherMessage {
 /// Project-window messages.
 #[derive(Clone, Debug)]
 pub enum ProjectMessage {
-    /// Expand or collapse a sidebar section.
-    ToggleSection(SidebarSection),
+    /// Switch the active sidebar tool window.
+    SelectSection(SidebarSection),
     /// Connect a saved connection by id.
     ConnectSaved(u64),
     /// Connect an `~/.ssh/config` alias.
@@ -143,17 +144,6 @@ pub enum ProjectMessage {
     Prompt(PromptMessage),
     /// Close the open overlay.
     CloseOverlay,
-}
-
-/// A sidebar section.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SidebarSection {
-    /// Saved connections.
-    Connections,
-    /// SSH config aliases.
-    SshConfig,
-    /// Workflows (placeholder).
-    Workflows,
 }
 
 /// Messages for the open overlay.
@@ -655,13 +645,8 @@ fn update_project(
     state.focused_window = Some(window_id);
 
     match message {
-        ProjectMessage::ToggleSection(section) => {
-            let sections = &mut state.windows[window_index].state.sections;
-            match section {
-                SidebarSection::Connections => sections.connections = !sections.connections,
-                SidebarSection::SshConfig => sections.ssh_config = !sections.ssh_config,
-                SidebarSection::Workflows => sections.workflows = !sections.workflows,
-            }
+        ProjectMessage::SelectSection(section) => {
+            state.windows[window_index].state.active_section = section;
             Task::none()
         }
         ProjectMessage::ConnectSaved(id) => {

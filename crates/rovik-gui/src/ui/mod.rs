@@ -73,7 +73,7 @@ pub fn modal<'a>(
         .center_x(Fill)
         .center_y(Fill)
         .style(theme::panel(Color {
-            a: 0.62,
+            a: 0.60,
             ..Color::BLACK
         }));
 

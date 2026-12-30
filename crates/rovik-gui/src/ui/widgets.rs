@@ -3,8 +3,8 @@
 //!
 //! Every secondary or utility action in the window builds from these helpers,
 //! so icon sizing, hit-target geometry, tooltip styling, and hover/pressed/
-//! disabled tints stay identical across the top bar, sidebar, tabs, panes,
-//! jobs drawer, and overlays.
+//! disabled tints stay identical across the toolbar, sidebar, tabs, panes,
+//! jobs tool window, and overlays.
 
 use std::time::Duration;
 
@@ -85,6 +85,53 @@ pub fn icon_button_maybe<'a, M: Clone + 'a>(
         .style(tone.style())
         .on_press_maybe(message);
     with_tooltip(button, label, shortcut, Position::Bottom)
+}
+
+/// A square button for the left tool-window stripe: a 2 px accent rail when
+/// selected plus a glyph-centred hit target and right-side tooltip.
+pub fn tool_window_button<'a, M: Clone + 'a>(
+    glyph: Glyph,
+    selected: bool,
+    message: M,
+    label: &str,
+) -> Element<'a, M> {
+    let indicator = container("")
+        .width(Length::Fixed(2.0))
+        .height(Fill)
+        .style(theme::panel(if selected {
+            theme::ACCENT
+        } else {
+            Color::TRANSPARENT
+        }));
+    let icon = container(icons::raw(glyph, 16.0))
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill);
+    let target = button(icon)
+        .width(Length::Fixed(theme::TOOL_WINDOW_STRIPE_WIDTH - 2.0))
+        .height(Length::Fixed(theme::TOOL_WINDOW_STRIPE_WIDTH))
+        .padding(0)
+        .style(theme::tool_window_button(selected))
+        .on_press(message);
+    let stripe_row = row![indicator, target]
+        .width(Length::Fixed(theme::TOOL_WINDOW_STRIPE_WIDTH))
+        .height(Length::Fixed(theme::TOOL_WINDOW_STRIPE_WIDTH))
+        .align_y(Alignment::Center);
+    with_tooltip(stripe_row, label, None, Position::Right)
+}
+
+/// A 40 px rounded badge carrying a single glyph, shared by every centered
+/// empty, disconnected, or loading state.
+pub fn icon_badge<'a, M: 'a>(glyph: Glyph, color: Color) -> Element<'a, M> {
+    const SIZE: f32 = 40.0;
+    container(icons::icon(glyph, 18.0, color))
+        .width(Length::Fixed(SIZE))
+        .height(Length::Fixed(SIZE))
+        .center_x(Length::Fixed(SIZE))
+        .center_y(Length::Fixed(SIZE))
+        .style(theme::icon_badge)
+        .into()
 }
 
 /// A standard primary action button: solid accent fill, medium label.
@@ -175,7 +222,25 @@ pub fn kbd_glyph<'a, M: 'a>(glyph: Glyph) -> Element<'a, M> {
         .into()
 }
 
-/// A filled status dot drawn from the Lucide font.
+/// A filled status dot, centred in a fixed `size` square so rows with and
+/// without a tag align on the same baseline.
 pub fn status_dot<'a, M: 'a>(color: Color, size: f32) -> Element<'a, M> {
-    icons::icon(Glyph::Dot, size, color).into()
+    let diameter = (size * 0.5).max(4.0);
+    let dot = container("")
+        .width(Length::Fixed(diameter))
+        .height(Length::Fixed(diameter))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(color)),
+            border: iced::Border {
+                radius: theme::RADIUS_FULL.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        });
+    container(dot)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .center_x(Length::Fixed(size))
+        .center_y(Length::Fixed(size))
+        .into()
 }

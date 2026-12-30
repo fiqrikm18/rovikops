@@ -3,8 +3,8 @@
 //! arrive as [`ProjectMessage`]s.
 
 use iced::widget::pane_grid::{Axis, Content, Controls, Pane, PaneGrid, TitleBar};
-use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Element, Fill, Length, Padding, window};
+use iced::widget::{column, container, row, space, text};
+use iced::{Alignment, Element, Fill, Padding, window};
 
 use crate::app::{Message, ProjectMessage};
 use crate::state::{PaletteAction, ProjectState};
@@ -15,11 +15,16 @@ use crate::ui::theme::{self, PANE_SPACING, TERM_BACKGROUND};
 use crate::ui::widgets::{self, IconTone};
 use crate::workspace::{PaneContent, PaneSlot};
 
-/// The active tab's pane grid, inset from the viewport edge by the standard
-/// pane gutter and painted on the canvas base.
+/// The active tab's pane grid on the editor canvas. `PANE_SPACING` is the
+/// 1 px gutter; the container behind the grid is painted in the hairline
+/// colour so the gaps between panes read as single-pixel dividers.
 pub fn view(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     let Some(tab) = p.tab() else {
-        return container("").width(Fill).height(Fill).into();
+        return container("")
+            .width(Fill)
+            .height(Fill)
+            .style(theme::panel(theme::BACKGROUND))
+            .into();
     };
 
     // The title bar has no explicit height in iced; padding the compact
@@ -43,7 +48,7 @@ pub fn view(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
                     top: title_padding_y,
                     right: theme::SPACE_2,
                     bottom: title_padding_y,
-                    left: 10.0,
+                    left: theme::SPACE_2,
                 })
                 .style(theme::pane_title_bar),
         )
@@ -62,8 +67,7 @@ pub fn view(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     container(grid)
         .width(Fill)
         .height(Fill)
-        .padding(PANE_SPACING)
-        .style(theme::panel(theme::BACKGROUND))
+        .style(theme::panel(theme::BORDER))
         .into()
 }
 
@@ -178,7 +182,7 @@ fn pane_controls(pane: Pane, maximized: bool, window_id: window::Id) -> Element<
         .into()
 }
 
-/// The empty/disconnected pane body: a centered badge, title, monospace
+/// The empty/disconnected pane body: a centered 40 px badge, title, monospace
 /// target hint, one-line explanation, and a single primary Connect action.
 fn empty_body<'a>(
     target: Option<&'a str>,
@@ -186,13 +190,6 @@ fn empty_body<'a>(
     focused: bool,
     window_id: window::Id,
 ) -> Element<'a, Message> {
-    let badge = container(icons::icon(Glyph::Disconnected, 20.0, theme::TEXT_MUTED))
-        .width(Length::Fixed(44.0))
-        .height(Length::Fixed(44.0))
-        .center_x(Length::Fixed(44.0))
-        .center_y(Length::Fixed(44.0))
-        .style(theme::icon_badge);
-
     let title = if target.is_some() {
         "Not connected"
     } else {
@@ -204,18 +201,16 @@ fn empty_body<'a>(
         "Pick a connection to open a terminal in this pane."
     };
 
-    let mut content = column![
-        badge,
+    let mut content = column![widgets::icon_badge(Glyph::Disconnected, theme::TEXT_MUTED)]
+        .align_x(Alignment::Center);
+    content = content.push(space::vertical().height(theme::SPACE_3)).push(
         text(title)
             .size(14.0)
-            .font(theme::ui_medium())
+            .font(theme::ui_semibold())
             .color(theme::TEXT),
-    ]
-    .spacing(theme::SPACE_2)
-    .align_x(Alignment::Center);
-
+    );
     if let Some(target) = target {
-        content = content.push(
+        content = content.push(space::vertical().height(theme::SPACE_1)).push(
             text(theme::truncate(target, 48))
                 .size(12.0)
                 .font(theme::mono_font())
@@ -223,28 +218,19 @@ fn empty_body<'a>(
                 .align_x(Alignment::Center),
         );
     }
-
     content = content
+        .push(space::vertical().height(theme::SPACE_2))
         .push(
             text(hint)
                 .size(11.5)
                 .color(theme::TEXT_FAINT)
                 .align_x(Alignment::Center),
         )
-        .push(
-            button(text("Connect").size(12.5).font(theme::ui_medium()))
-                .style(theme::primary_button)
-                .padding(Padding {
-                    top: 8.0,
-                    right: 20.0,
-                    bottom: 8.0,
-                    left: 20.0,
-                })
-                .on_press(Message::Project(
-                    window_id,
-                    ProjectMessage::OpenPicker(slot),
-                )),
-        );
+        .push(space::vertical().height(theme::SPACE_4))
+        .push(widgets::primary_button(
+            "Connect",
+            Message::Project(window_id, ProjectMessage::OpenPicker(slot)),
+        ));
 
     container(content)
         .width(Fill)

@@ -122,25 +122,16 @@ pub enum SidebarSelection {
     Alias(String),
 }
 
-/// Sidebar section expansion state.
-#[derive(Clone, Debug)]
-pub struct SidebarSections {
-    /// Saved connections section.
-    pub connections: bool,
-    /// SSH config aliases section.
-    pub ssh_config: bool,
-    /// Workflows section (placeholder, always collapsed).
-    pub workflows: bool,
-}
-
-impl Default for SidebarSections {
-    fn default() -> Self {
-        Self {
-            connections: true,
-            ssh_config: true,
-            workflows: false,
-        }
-    }
+/// A tool window shown in the resizable sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SidebarSection {
+    /// Saved connections.
+    #[default]
+    Connections,
+    /// Literal `Host` aliases from `~/.ssh/config`.
+    SshConfig,
+    /// Workflows (placeholder until the feature lands).
+    Workflows,
 }
 
 /// Whether keystrokes go to the focused terminal or to the UI.
@@ -375,10 +366,11 @@ pub struct ProjectState {
     pub tags: HashMap<u64, EnvTag>,
     /// Highlighted sidebar row.
     pub selection: SidebarSelection,
-    /// Sidebar section expansion.
-    pub sections: SidebarSections,
-    /// Sidebar width in logical pixels, clamped to the theme's allowed range
-    /// and persisted in the layout file.
+    /// Active sidebar tool window. Per-window UI state; defaults to
+    /// [`SidebarSection::Connections`] and is not persisted.
+    pub active_section: SidebarSection,
+    /// Total sidebar width in logical pixels, including the tool-window stripe,
+    /// clamped to the theme's allowed range and persisted in the layout file.
     pub sidebar_width: f32,
     /// Whether the sidebar resize handle is being dragged.
     pub sidebar_resizing: bool,
@@ -430,7 +422,7 @@ impl ProjectState {
             ssh_aliases: Vec::new(),
             tags,
             selection: SidebarSelection::None,
-            sections: SidebarSections::default(),
+            active_section: SidebarSection::default(),
             sidebar_width,
             sidebar_resizing: false,
             picker_slot: None,
@@ -611,5 +603,15 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_section_defaults_to_connections() {
+        assert_eq!(SidebarSection::default(), SidebarSection::Connections);
     }
 }

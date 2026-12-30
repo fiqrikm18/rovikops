@@ -1,6 +1,7 @@
-//! The project window: one unified top bar, a resizable resource sidebar, the
-//! tab strip, the pane viewport, the jobs drawer, and the status bar.
-//! Overlays layer on top through [`crate::ui::root`].
+//! The project window: a compact main toolbar, a left tool-window stripe with
+//! a resizable sidebar panel, the editor tab strip, the pane viewport, the
+//! Jobs bottom tool window, and a quiet status bar. Overlays layer on top
+//! through [`crate::ui::root`].
 
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
@@ -8,8 +9,12 @@ use iced::widget::tooltip::Position;
 use iced::widget::{Id, Scrollable, button, column, container, mouse_area, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Fill, Length, Padding, mouse, window};
 
-use crate::app::{Message, ProjectMessage, SidebarSection};
-use crate::state::{AppState, JobKind, ProjectState, ProjectWindow, SidebarSelection};
+use rovik_store::Connection;
+
+use crate::app::{Message, ProjectMessage};
+use crate::state::{
+    AppState, JobKind, ProjectState, ProjectWindow, SidebarSection, SidebarSelection,
+};
 use crate::ui::icons::{self, Glyph};
 use crate::ui::widgets::{self, IconTone};
 use crate::ui::{self, panes, theme};
@@ -19,17 +24,19 @@ pub fn view<'a>(state: &'a AppState, window: &'a ProjectWindow) -> Element<'a, M
     let window_id = window.id;
     let p = &window.state;
 
+    let workspace = row![
+        sidebar(state, p, window_id),
+        sidebar_resize_handle(p, window_id),
+        column![tab_bar(p, window_id), panes::view(p, window_id)]
+            .width(Fill)
+            .height(Fill),
+    ]
+    .height(Fill);
+
     let content: Element<'_, Message> = column![
         top_bar(p, window_id),
         hairline(),
-        row![
-            sidebar(state, p, window_id),
-            sidebar_resize_handle(p, window_id),
-            column![tab_bar(p, window_id), panes::view(p, window_id)]
-                .width(Fill)
-                .height(Fill),
-        ]
-        .height(Fill),
+        workspace,
         hairline(),
         drawer(p, window_id),
         hairline(),
@@ -49,8 +56,8 @@ fn hairline() -> Element<'static, Message> {
         .into()
 }
 
-/// The unified top bar: project context on the left; compact icon-only
-/// window actions and the command-palette trigger on the right.
+/// The compact main toolbar: project context on the left; icon-only window
+/// actions and the dark search-style command trigger on the right.
 fn top_bar(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     let context = row![
         icons::icon(Glyph::Layers, 14.0, theme::TEXT_MUTED),
@@ -99,14 +106,14 @@ fn top_bar(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
             top: 0.0,
             right: theme::SPACE_3,
             bottom: 0.0,
-            left: theme::SPACE_4,
+            left: theme::SPACE_3,
         })
         .style(theme::panel(theme::SURFACE))
         .into()
 }
 
-/// The command-palette trigger: a compact control showing the shortcut so
-/// the palette never depends on the user remembering it.
+/// The command-palette trigger: a dark input-style field showing the shortcut
+/// so the palette never depends on the user remembering it.
 fn command_trigger(window_id: window::Id) -> Element<'static, Message> {
     let content = container(
         row![
@@ -120,19 +127,26 @@ fn command_trigger(window_id: window::Id) -> Element<'static, Message> {
     )
     .width(Fill)
     .height(Fill)
-    .align_y(Alignment::Center);
+    .align_y(Alignment::Center)
+    .padding(Padding {
+        top: 0.0,
+        right: theme::SPACE_2,
+        bottom: 0.0,
+        left: theme::SPACE_2,
+    });
 
     button(content)
-        .style(theme::chip_button)
-        .width(196.0)
+        .style(theme::command_trigger)
+        .width(200.0)
         .height(theme::TOOLBAR_BUTTON)
         .padding(0)
         .on_press(Message::Project(window_id, ProjectMessage::OpenPalette))
         .into()
 }
 
-/// The resource sidebar: saved connections, SSH config aliases, the workflows
-/// placeholder, and the selected-connection action strip.
+/// The left tool-window area: a 32 px stripe of section buttons, a hairline,
+/// the active tool window's panel, and the selected-connection action strip.
+/// The outer width is the persisted `sidebar_width`, including the stripe.
 fn sidebar<'a>(
     state: &'a AppState,
     p: &'a ProjectState,
@@ -145,18 +159,95 @@ fn sidebar<'a>(
         .unwrap_or_default();
 
     // Text budgets track the live width so dragging the handle re-truncates
-    // names and hosts instead of overflowing the rail.
-    let text_budget = (p.sidebar_width - 54.0).max(80.0);
+    // names and hosts instead of overflowing the panel. The budget subtracts
+    // the stripe, dividing hairline, panel padding, row padding, status slot,
+    // and scrollbar gutter.
+    let text_budget = (p.sidebar_width - theme::TOOL_WINDOW_STRIPE_WIDTH - 55.0).max(80.0);
 
-    let mut sections = column![].spacing(theme::SPACE_3).width(Fill);
+    let panel_body: Element<'a, Message> = match p.active_section {
+        SidebarSection::Connections => connections_panel(p, &connections, text_budget, window_id),
+        SidebarSection::SshConfig => ssh_config_panel(p, text_budget, window_id),
+        SidebarSection::Workflows => workflows_panel(),
+    };
 
-    // Saved connections.
-    let mut connection_body = column![].spacing(2.0).width(Fill);
+    let stripe = container(
+        column![
+            stripe_button(
+                Glyph::Server,
+                p.active_section == SidebarSection::Connections,
+                SidebarSection::Connections,
+                "Connections",
+                window_id,
+            ),
+            stripe_button(
+                Glyph::Terminal,
+                p.active_section == SidebarSection::SshConfig,
+                SidebarSection::SshConfig,
+                "SSH Config",
+                window_id,
+            ),
+            stripe_button(
+                Glyph::Workflow,
+                p.active_section == SidebarSection::Workflows,
+                SidebarSection::Workflows,
+                "Workflows",
+                window_id,
+            ),
+        ]
+        .spacing(theme::SPACE_1)
+        .padding(Padding {
+            top: theme::SPACE_1,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        }),
+    )
+    .width(Length::Fixed(theme::TOOL_WINDOW_STRIPE_WIDTH))
+    .height(Fill)
+    .style(theme::panel(theme::BACKGROUND));
+
+    let stripe_edge = container("")
+        .width(1.0)
+        .height(Fill)
+        .style(theme::panel(theme::BORDER));
+
+    container(row![stripe, stripe_edge, panel_body].height(Fill))
+        .width(Length::Fixed(p.sidebar_width))
+        .height(Fill)
+        .style(theme::panel(theme::SURFACE))
+        .into()
+}
+
+/// One tool-window stripe button for a sidebar section.
+fn stripe_button(
+    glyph: Glyph,
+    selected: bool,
+    section: SidebarSection,
+    label: &str,
+    window_id: window::Id,
+) -> Element<'static, Message> {
+    widgets::tool_window_button(
+        glyph,
+        selected,
+        Message::Project(window_id, ProjectMessage::SelectSection(section)),
+        label,
+    )
+}
+
+/// The Connections tool window: two-line connection rows and the
+/// selected-connection action strip at the bottom.
+fn connections_panel<'a>(
+    p: &'a ProjectState,
+    connections: &[&Connection],
+    text_budget: f32,
+    window_id: window::Id,
+) -> Element<'a, Message> {
+    let mut rows = column![].spacing(2.0).width(Fill);
     if connections.is_empty() {
-        connection_body = connection_body.push(empty_hint("No saved connections"));
+        rows = rows.push(empty_hint("No saved connections yet"));
     }
-    for connection in &connections {
-        connection_body = connection_body.push(connection_row(
+    for connection in connections {
+        rows = rows.push(connection_row(
             p,
             connection.id,
             &connection.name,
@@ -165,11 +256,9 @@ fn sidebar<'a>(
             window_id,
         ));
     }
-    sections = sections.push(sidebar_section(
+
+    let header = tool_window_header(
         "Connections",
-        p.sections.connections,
-        SidebarSection::Connections,
-        window_id,
         Some(widgets::icon_button(
             Glyph::Plus,
             Message::Project(window_id, ProjectMessage::NewConnection),
@@ -178,48 +267,18 @@ fn sidebar<'a>(
             IconTone::Neutral,
             theme::COMPACT_BUTTON,
         )),
-        Some(connection_body.into()),
-    ));
-
-    // SSH config aliases.
-    let mut ssh_body = column![].spacing(2.0).width(Fill);
-    if p.ssh_aliases.is_empty() {
-        ssh_body = ssh_body.push(empty_hint("No hosts in ~/.ssh/config"));
-    }
-    for alias in &p.ssh_aliases {
-        ssh_body = ssh_body.push(alias_row(p, alias, text_budget, window_id));
-    }
-    sections = sections.push(sidebar_section(
-        "SSH Config",
-        p.sections.ssh_config,
-        SidebarSection::SshConfig,
-        window_id,
-        None,
-        Some(ssh_body.into()),
-    ));
-
-    // Workflows placeholder.
-    sections = sections.push(sidebar_section(
-        "Workflows",
-        p.sections.workflows,
-        SidebarSection::Workflows,
-        window_id,
-        None,
-        Some(column![empty_hint("Coming soon")].width(Fill).into()),
-    ));
-
-    let padding = Padding {
-        top: theme::SPACE_2,
+    );
+    let list = Scrollable::new(container(rows).width(Fill).padding(Padding {
+        top: theme::SPACE_1,
         right: theme::SPACE_2,
         bottom: theme::SPACE_2,
         left: theme::SPACE_2,
-    };
-    let list = Scrollable::new(container(sections).padding(padding).width(Fill))
-        .id(Id::new("rovik-sidebar"))
-        .direction(theme::vertical_scrollbar())
-        .style(theme::scrollable_style)
-        .width(Fill)
-        .height(Fill);
+    }))
+    .id(Id::new("rovik-sidebar"))
+    .direction(theme::vertical_scrollbar())
+    .style(theme::scrollable_style)
+    .width(Fill)
+    .height(Fill);
 
     let selected_name = match &p.selection {
         SidebarSelection::Connection(id) => connections
@@ -229,87 +288,111 @@ fn sidebar<'a>(
         SidebarSelection::Alias(_) | SidebarSelection::None => None,
     };
 
-    container(
-        column![
-            container(list).width(Fill).height(Fill),
-            selection_actions(p, selected_name, window_id),
-        ]
-        .width(Fill)
-        .height(Fill),
-    )
-    .width(Length::Fixed(p.sidebar_width))
+    column![
+        header,
+        container(list).width(Fill).height(Fill),
+        selection_actions(p, selected_name, window_id),
+    ]
+    .width(Fill)
     .height(Fill)
-    .style(theme::panel(theme::SURFACE))
     .into()
 }
 
-/// A subtle, indented placeholder for an empty sidebar section.
+/// The SSH Config tool window: literal `~/.ssh/config` host aliases.
+fn ssh_config_panel<'a>(
+    p: &'a ProjectState,
+    text_budget: f32,
+    window_id: window::Id,
+) -> Element<'a, Message> {
+    let mut rows = column![].spacing(2.0).width(Fill);
+    if p.ssh_aliases.is_empty() {
+        rows = rows.push(empty_hint("No hosts in ~/.ssh/config"));
+    }
+    for alias in &p.ssh_aliases {
+        rows = rows.push(alias_row(p, alias, text_budget, window_id));
+    }
+
+    let header = tool_window_header("SSH Config", None);
+    let list = Scrollable::new(container(rows).width(Fill).padding(Padding {
+        top: theme::SPACE_1,
+        right: theme::SPACE_2,
+        bottom: theme::SPACE_2,
+        left: theme::SPACE_2,
+    }))
+    .id(Id::new("rovik-sidebar-ssh"))
+    .direction(theme::vertical_scrollbar())
+    .style(theme::scrollable_style)
+    .width(Fill)
+    .height(Fill);
+
+    column![header, list].width(Fill).height(Fill).into()
+}
+
+/// The Workflows tool window: a muted placeholder until workflows exist.
+fn workflows_panel<'a>() -> Element<'a, Message> {
+    let header = tool_window_header("Workflows", None);
+    let hint = container(empty_hint("Workflows are coming soon."))
+        .width(Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: theme::SPACE_2,
+            bottom: 0.0,
+            left: theme::SPACE_2,
+        });
+    column![header, hint].width(Fill).height(Fill).into()
+}
+
+/// A tool-window header: a 32 px row with the section title and an optional
+/// icon-only action, followed by a hairline divider.
+fn tool_window_header<'a>(
+    title: &str,
+    action: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let has_action = action.is_some();
+    let mut header = row![
+        text(title.to_owned())
+            .size(12.0)
+            .font(theme::ui_medium())
+            .color(theme::TEXT)
+    ]
+    .spacing(theme::SPACE_2)
+    .align_y(Alignment::Center);
+    if let Some(action) = action {
+        header = header.push(space::horizontal()).push(action);
+    }
+    let header = container(header)
+        .height(theme::TOOL_WINDOW_HEADER_HEIGHT)
+        .width(Fill)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            top: 0.0,
+            right: if has_action {
+                theme::SPACE_1
+            } else {
+                theme::SPACE_3
+            },
+            bottom: 0.0,
+            left: theme::SPACE_3,
+        })
+        .style(theme::panel(theme::SURFACE));
+    column![header, hairline()].width(Fill).into()
+}
+
+/// A subtle placeholder for an empty tool window.
 fn empty_hint(label: &str) -> Element<'static, Message> {
     container(text(label.to_owned()).size(11.5).color(theme::TEXT_FAINT))
         .padding(Padding {
-            top: theme::SPACE_1,
-            right: 0.0,
+            top: theme::SPACE_2,
+            right: theme::SPACE_2,
             bottom: theme::SPACE_2,
-            left: 24.0,
+            left: theme::SPACE_2,
         })
         .into()
 }
 
-/// A sidebar section header and, when expanded, its rows. The header's toggle
-/// button and separate icon-only action share one baseline and height across
-/// every section.
-fn sidebar_section<'a>(
-    label: &str,
-    expanded: bool,
-    section: SidebarSection,
-    window_id: window::Id,
-    action: Option<Element<'a, Message>>,
-    body: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let chevron = if expanded {
-        Glyph::ChevronDown
-    } else {
-        Glyph::ChevronRight
-    };
-    let toggle_label = row![
-        icons::raw(chevron, 12.0),
-        text(label.to_owned())
-            .size(11.5)
-            .font(theme::ui_medium())
-            .color(theme::TEXT_MUTED),
-        space::horizontal(),
-    ]
-    .spacing(6.0)
-    .align_y(Alignment::Center);
-    let toggle = button(toggle_label)
-        .style(theme::ghost_button)
-        .width(Fill)
-        .padding(Padding {
-            top: 4.0,
-            right: 6.0,
-            bottom: 4.0,
-            left: 6.0,
-        })
-        .on_press(Message::Project(
-            window_id,
-            ProjectMessage::ToggleSection(section),
-        ));
-
-    let mut header = row![toggle].spacing(2.0).align_y(Alignment::Center);
-    if let Some(action) = action {
-        header = header.push(action);
-    }
-
-    let mut content = column![header.width(Fill)].spacing(2.0).width(Fill);
-    if let Some(body) = body {
-        content = content.push(container(body).width(Fill));
-    }
-    content.into()
-}
-
-/// A two-line saved-connection row: environment status ring and name on the
-/// first line, muted monospace target on the second. Clicking connects; the
-/// selection drives the sidebar's action strip.
+/// A two-line saved-connection row: environment dot and name on the first
+/// line, muted monospace target on the second. Clicking connects; the
+/// selection drives the tool window's action strip.
 fn connection_row<'a>(
     p: &'a ProjectState,
     connection_id: u64,
@@ -343,7 +426,11 @@ fn connection_row<'a>(
             text(theme::truncate_for_width(target, target_budget, 6.2))
                 .size(10.5)
                 .font(theme::mono_font())
-                .color(theme::TEXT_MUTED),
+                .color(if selected {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_MUTED
+                }),
         )
         .padding(Padding {
             top: 0.0,
@@ -385,7 +472,15 @@ fn alias_row<'a>(
     );
     let budget = (text_budget - 24.0).max(40.0);
     let content = row![
-        icons::icon(Glyph::Terminal, 12.0, theme::TEXT_FAINT),
+        icons::icon(
+            Glyph::Terminal,
+            12.0,
+            if selected {
+                theme::TEXT
+            } else {
+                theme::TEXT_FAINT
+            },
+        ),
         text(theme::truncate_for_width(alias, budget, 6.8))
             .size(11.5)
             .font(theme::mono_font())
@@ -398,9 +493,9 @@ fn alias_row<'a>(
         .style(move |palette, status| theme::row_button(palette, status, selected))
         .width(Fill)
         .padding(Padding {
-            top: 5.0,
+            top: 6.0,
             right: theme::SPACE_2,
-            bottom: 5.0,
+            bottom: 6.0,
             left: theme::SPACE_2,
         })
         .on_press(Message::Project(
@@ -410,18 +505,22 @@ fn alias_row<'a>(
         .into()
 }
 
-/// The selected-connection action strip at the bottom of the sidebar:
-/// icon-only edit and delete controls with hover tooltips.
+/// The selected-connection action strip at the bottom of the Connections tool
+/// window: icon-only edit and delete controls with hover tooltips. It is
+/// hidden in the SSH Config and Workflows tool windows.
 fn selection_actions<'a>(
     p: &'a ProjectState,
     name: Option<&str>,
     window_id: window::Id,
 ) -> Element<'a, Message> {
+    if p.active_section != SidebarSection::Connections {
+        return container("").height(0.0).into();
+    }
     let (SidebarSelection::Connection(id), Some(name)) = (&p.selection, name) else {
         return container("").height(0.0).into();
     };
     let id = *id;
-    let budget = (p.sidebar_width - 132.0).max(24.0);
+    let budget = (p.sidebar_width - theme::TOOL_WINDOW_STRIPE_WIDTH - 133.0).max(24.0);
     let actions = row![
         text(theme::truncate_for_width(name, budget, 6.3))
             .size(11.0)
@@ -461,7 +560,7 @@ fn selection_actions<'a>(
     .into()
 }
 
-/// The drag handle between the sidebar and the workspace: a 5 px grab strip
+/// The drag handle between the sidebar and the workspace: a 3 px grab strip
 /// with a centred hairline that turns accent while dragging.
 fn sidebar_resize_handle(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     let line = container("")
@@ -487,9 +586,11 @@ fn sidebar_resize_handle(p: &ProjectState, window_id: window::Id) -> Element<'_,
         .into()
 }
 
-/// The tab strip: raised active tab with a bottom accent indicator, icon-only
-/// close buttons, a pinned new-tab button, and a hairline above the viewport.
+/// The editor tab strip: 32 px tabs with top-rounded corners, the active tab
+/// on the canvas tone with a 2 px accent bottom indicator, icon-only close
+/// buttons, a pinned new-tab button, and a hairline above the viewport.
 fn tab_bar(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
+    let inner_height = theme::TAB_BAR_HEIGHT - 1.0;
     let mut tabs = row![].spacing(2.0).align_y(Vertical::Bottom);
     for (index, tab) in p.tabs.iter().enumerate() {
         tabs = tabs.push(tab_item(
@@ -507,7 +608,7 @@ fn tab_bar(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
             bottom: 0.0,
             left: theme::SPACE_2,
         })
-        .height(Length::Fixed(theme::TAB_BAR_HEIGHT - 1.0))
+        .height(Length::Fixed(inner_height))
         .align_y(Vertical::Bottom),
     )
     .direction(theme::hidden_horizontal_scrollbar())
@@ -534,7 +635,7 @@ fn tab_bar(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
                     left: theme::SPACE_1,
                 }),
             ]
-            .height(Length::Fixed(theme::TAB_BAR_HEIGHT - 1.0))
+            .height(Length::Fixed(inner_height))
             .align_y(Alignment::Center),
             hairline(),
         ]
@@ -545,7 +646,7 @@ fn tab_bar(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     .into()
 }
 
-/// One tab: a select button plus an icon-only close button over an active
+/// One tab: a select button plus a 20 px icon-only close button over the tab
 /// surface, with a 2 px accent indicator along the bottom edge when active.
 fn tab_item<'a>(
     index: usize,
@@ -576,14 +677,14 @@ fn tab_item<'a>(
         ));
 
     let close = {
-        let icon = container(icons::raw(Glyph::Close, 12.0))
+        let icon = container(icons::raw(Glyph::Close, 11.0))
             .width(Fill)
             .height(Fill)
             .center_x(Fill)
             .center_y(Fill);
         let close = button(icon)
-            .width(Length::Fixed(22.0))
-            .height(Length::Fixed(22.0))
+            .width(Length::Fixed(20.0))
+            .height(Length::Fixed(20.0))
             .padding(0)
             .style(theme::ghost_button)
             .on_press(Message::Project(window_id, ProjectMessage::TabClose(index)));
@@ -620,8 +721,9 @@ fn tab_item<'a>(
     .into()
 }
 
-/// The jobs drawer: a compact header row with a live-count pill and an
-/// icon-only clear action, expanding to a scrollable log on the canvas tone.
+/// The Jobs bottom tool window: a 28 px header with a chevron toggle, a
+/// compact live-count badge, and an icon-only Clear action, expanding to a
+/// scrollable log on the canvas tone.
 fn drawer(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     let live = p
         .terminals()
@@ -641,11 +743,11 @@ fn drawer(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     )
     .padding([2.0, theme::SPACE_2])
     .style(|_| container::Style {
-        background: Some(Background::Color(theme::SURFACE_HOVER)),
+        background: Some(Background::Color(theme::BACKGROUND)),
         border: Border {
             width: 1.0,
             color: theme::BORDER,
-            radius: theme::RADIUS_FULL.into(),
+            radius: theme::RADIUS_XS.into(),
         },
         ..container::Style::default()
     });
@@ -670,7 +772,7 @@ fn drawer(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     let header = row![
         toggle,
         text("Jobs")
-            .size(11.5)
+            .size(12.0)
             .font(theme::ui_medium())
             .color(theme::TEXT_MUTED),
         badge,
@@ -684,7 +786,7 @@ fn drawer(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
             theme::COMPACT_BUTTON,
         ),
     ]
-    .spacing(6.0)
+    .spacing(theme::SPACE_2)
     .align_y(Alignment::Center)
     .padding(Padding {
         top: 0.0,
@@ -704,6 +806,16 @@ fn drawer(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     }
 
     let mut jobs = column![].spacing(0.0).width(Fill);
+    if p.jobs.is_empty() {
+        jobs = jobs.push(
+            container(text("No jobs yet").size(11.5).color(theme::TEXT_FAINT)).padding(Padding {
+                top: theme::SPACE_1,
+                right: theme::SPACE_3,
+                bottom: 0.0,
+                left: theme::SPACE_3,
+            }),
+        );
+    }
     for job in p.jobs.iter().rev() {
         let (glyph, color) = match job.kind {
             JobKind::Info => (Glyph::Info, theme::TEXT_MUTED),
@@ -756,9 +868,9 @@ fn drawer(p: &ProjectState, window_id: window::Id) -> Element<'_, Message> {
     .into()
 }
 
-/// The status bar: connection count on the left, save failures when present,
-/// the command-palette hint on the right, and the invisible terminal-cell
-/// metrics probe.
+/// The quiet status bar: connection count on the left, save failures when
+/// present, the command-palette hint on the right, and the invisible
+/// terminal-cell metrics probe.
 fn status_bar<'a>(state: &'a AppState, p: &'a ProjectState) -> Element<'a, Message> {
     let connected = p
         .terminals()
@@ -810,19 +922,19 @@ fn status_bar<'a>(state: &'a AppState, p: &'a ProjectState) -> Element<'a, Messa
         )
         .id(theme::cell_probe_id()),
     ]
-    .spacing(6.0)
+    .spacing(theme::SPACE_2)
     .align_y(Alignment::Center)
     .padding(Padding {
         top: 0.0,
-        right: 10.0,
+        right: theme::SPACE_3,
         bottom: 0.0,
-        left: 10.0,
+        left: theme::SPACE_3,
     });
 
     container(content)
         .height(theme::STATUS_BAR_HEIGHT)
         .width(Fill)
         .align_y(Alignment::Center)
-        .style(theme::panel(theme::SURFACE_INPUT))
+        .style(theme::panel(theme::SURFACE))
         .into()
 }

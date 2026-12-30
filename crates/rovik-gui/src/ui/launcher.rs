@@ -72,10 +72,10 @@ fn wordmark() -> Element<'static, Message> {
 fn header(title: String, subtitle: String) -> Element<'static, Message> {
     column![
         text(title)
-            .size(18.0)
+            .size(15.0)
             .font(theme::ui_semibold())
             .color(TEXT),
-        text(subtitle).size(12.5).color(TEXT_MUTED),
+        text(subtitle).size(12.0).color(TEXT_MUTED),
     ]
     .spacing(theme::SPACE_1)
     .into()
@@ -135,7 +135,7 @@ fn projects_card<'a>(state: &'a AppState, launcher: &'a LauncherState) -> Elemen
     for project in projects {
         let mut content = row![
             icons::icon(Glyph::Folder, 14.0, TEXT_MUTED),
-            text(project.name.clone()).size(13.5).color(TEXT),
+            text(project.name.clone()).size(13.0).color(TEXT),
             space::horizontal(),
         ]
         .spacing(theme::SPACE_2)

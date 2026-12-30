@@ -7,7 +7,7 @@
 //! the grid actually changed.
 
 use iced::widget::text::{Rich, Span, Wrapping};
-use iced::widget::{Column, column, container, row, text};
+use iced::widget::{Column, column, container, row, space, text};
 use iced::window;
 use iced::{Alignment, Background, Color, Element, Fill, Length, Padding};
 
@@ -172,29 +172,25 @@ pub fn view<'a>(
 }
 
 fn connecting_body<'a>(session: &'a TerminalSession) -> Element<'a, Message> {
-    let badge = container(icons::icon(Glyph::Connecting, 20.0, theme::WARNING))
-        .width(Length::Fixed(44.0))
-        .height(Length::Fixed(44.0))
-        .center_x(Length::Fixed(44.0))
-        .center_y(Length::Fixed(44.0))
-        .style(theme::icon_badge);
     let content = column![
-        badge,
+        widgets::icon_badge(Glyph::Connecting, theme::WARNING),
+        space::vertical().height(theme::SPACE_3),
         text("Connecting")
             .size(14.0)
-            .font(theme::ui_medium())
+            .font(theme::ui_semibold())
             .color(theme::TEXT),
+        space::vertical().height(theme::SPACE_1),
         text(session.target.clone())
             .size(12.0)
             .font(theme::mono_font())
             .color(theme::TEXT_MUTED)
             .align_x(Alignment::Center),
+        space::vertical().height(theme::SPACE_2),
         text("Waiting for the server...")
             .size(11.5)
             .color(theme::TEXT_FAINT)
             .align_x(Alignment::Center),
     ]
-    .spacing(theme::SPACE_2)
     .align_x(Alignment::Center);
 
     container(content)
@@ -300,27 +296,29 @@ fn footer_body<'a>(
     let footer = container(
         row![
             icons::icon(glyph, 12.0, color),
-            text(message.to_owned())
+            text(theme::truncate(message, 80))
                 .size(11.5)
                 .color(if failed {
                     theme::DANGER
                 } else {
                     theme::TEXT_MUTED
                 })
-                .wrapping(Wrapping::WordOrGlyph)
+                .wrapping(Wrapping::None)
                 .width(Fill),
             actions,
         ]
         .spacing(theme::SPACE_2)
         .align_y(Alignment::Center)
         .padding(Padding {
-            top: theme::SPACE_1,
-            right: theme::SPACE_2,
-            bottom: theme::SPACE_1,
-            left: 10.0,
+            top: 0.0,
+            right: theme::SPACE_1,
+            bottom: 0.0,
+            left: theme::SPACE_2,
         }),
     )
+    .height(theme::COMPACT_BUTTON)
     .width(Fill)
+    .align_y(Alignment::Center)
     .style(theme::panel(theme::SURFACE));
 
     container(

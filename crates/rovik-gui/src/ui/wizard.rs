@@ -35,23 +35,31 @@ fn wizard(message: WizardMessage, window_id: window::Id) -> Message {
 }
 
 fn header(title: &str, window_id: window::Id) -> Element<'_, Message> {
-    row![
-        text(title.to_owned())
-            .size(15.5)
-            .font(theme::ui_semibold())
-            .color(TEXT),
-        space::horizontal(),
-        widgets::icon_button(
-            Glyph::Close,
-            project_message(window_id, ProjectMessage::CloseOverlay),
-            "Close",
-            Some("Esc"),
-            IconTone::Neutral,
-            theme::COMPACT_BUTTON,
-        ),
+    column![
+        row![
+            text(title.to_owned())
+                .size(15.0)
+                .font(theme::ui_semibold())
+                .color(TEXT),
+            space::horizontal(),
+            widgets::icon_button(
+                Glyph::Close,
+                project_message(window_id, ProjectMessage::CloseOverlay),
+                "Close",
+                Some("Esc"),
+                IconTone::Neutral,
+                theme::COMPACT_BUTTON,
+            ),
+        ]
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
+        container("")
+            .height(1.0)
+            .width(Fill)
+            .style(theme::panel(theme::BORDER)),
     ]
-    .spacing(theme::SPACE_2)
-    .align_y(Alignment::Center)
+    .spacing(theme::SPACE_3)
+    .width(Fill)
     .into()
 }
 
@@ -179,7 +187,7 @@ fn type_card<'a>(
                 border: Border {
                     width: 1.0,
                     color: border_color,
-                    radius: theme::RADIUS_MD.into(),
+                    radius: theme::RADIUS_SM.into(),
                 },
                 ..button::Style::default()
             }

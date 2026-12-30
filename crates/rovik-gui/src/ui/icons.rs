@@ -16,12 +16,10 @@ pub enum Glyph {
     Plus,
     /// Close, dismiss, or remove a pane/tab.
     Close,
-    /// Expand a section or drawer.
+    /// Expand the Jobs tool window.
     ChevronDown,
-    /// Collapse a section or drawer.
+    /// Collapse the Jobs tool window.
     ChevronUp,
-    /// Navigate forward or into a section.
-    ChevronRight,
     /// Previous item in a list.
     ArrowUp,
     /// Next item in a list.
@@ -32,8 +30,6 @@ pub enum Glyph {
     SquarePlus,
     /// A server or saved connection.
     Server,
-    /// Command palette shortcut trigger.
-    Command,
     /// Search or filter.
     Search,
     /// Edit a saved connection.
@@ -64,8 +60,6 @@ pub enum Glyph {
     Success,
     /// Informational job entry.
     Info,
-    /// Compact status ring used as a connection or environment indicator.
-    Dot,
     /// Move the active tab to a new native window.
     Window,
     /// Locked or password-protected item.
@@ -96,13 +90,11 @@ impl Glyph {
             Self::Close => lucide::x(),
             Self::ChevronDown => lucide::chevron_down(),
             Self::ChevronUp => lucide::chevron_up(),
-            Self::ChevronRight => lucide::chevron_right(),
             Self::ArrowUp => lucide::arrow_up(),
             Self::ArrowDown => lucide::arrow_down(),
             Self::Terminal => lucide::terminal(),
             Self::SquarePlus => lucide::square_plus(),
             Self::Server => lucide::server(),
-            Self::Command => lucide::command(),
             Self::Search => lucide::search(),
             Self::Edit => lucide::pencil(),
             Self::Trash => lucide::trash(),
@@ -118,7 +110,6 @@ impl Glyph {
             Self::Failed => lucide::circle_alert(),
             Self::Success => lucide::circle_check(),
             Self::Info => lucide::info(),
-            Self::Dot => lucide::circle_small(),
             Self::Window => lucide::external_link(),
             Self::Lock => lucide::lock(),
             Self::Folder => lucide::folder(),

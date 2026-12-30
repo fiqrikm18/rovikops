@@ -1,9 +1,9 @@
 //! The bridge prompt dialogs and the empty-pane connection picker.
 
-use iced::widget::scrollable::Scrollable;
+use iced::widget::Scrollable;
 use iced::widget::{Id, button, column, container, row, space, text, text_input};
 use iced::window;
-use iced::{Alignment, Element, Fill, Length};
+use iced::{Alignment, Element, Fill};
 
 use crate::app::{self, Message, OverlayMessage, PickerMessage, ProjectMessage, PromptMessage};
 use crate::bridge::PromptKind;
@@ -113,7 +113,7 @@ pub fn prompt_view<'a>(prompt: &'a PromptState, window_id: window::Id) -> Elemen
     let title_row = row![
         icons::icon(glyph, 16.0, icon_color),
         text(title)
-            .size(15.5)
+            .size(15.0)
             .font(theme::ui_semibold())
             .color(TEXT),
     ]
@@ -218,15 +218,10 @@ pub fn picker_view<'a>(
 
     let list: Element<'a, Message> = if entries.is_empty() {
         let empty = column![
-            container(icons::icon(Glyph::Search, 18.0, TEXT_FAINT))
-                .width(Length::Fixed(40.0))
-                .height(Length::Fixed(40.0))
-                .center_x(Length::Fixed(40.0))
-                .center_y(Length::Fixed(40.0))
-                .style(theme::icon_badge),
+            widgets::icon_badge(Glyph::Search, TEXT_FAINT),
             text("No matching connections").size(12.0).color(TEXT_FAINT),
         ]
-        .spacing(theme::SPACE_2)
+        .spacing(theme::SPACE_3)
         .align_x(Alignment::Center);
         container(empty)
             .width(Fill)
@@ -241,10 +236,10 @@ pub fn picker_view<'a>(
             list = list.push(
                 button(
                     row![
-                        text(label.clone()).size(12.5).color(TEXT),
+                        text(label.clone()).size(13.0).color(TEXT),
                         space::horizontal(),
                         text(sub.clone())
-                            .size(10.5)
+                            .size(10.0)
                             .font(theme::mono_font())
                             .color(TEXT_FAINT),
                     ]
@@ -257,7 +252,7 @@ pub fn picker_view<'a>(
                 .on_press(send(PickerMessage::Activate(index))),
             );
         }
-        Scrollable::new(list)
+        Scrollable::new(container(list).padding(4.0))
             .id(Id::new("picker-list"))
             .direction(theme::vertical_scrollbar())
             .style(theme::scrollable_style)
@@ -269,7 +264,7 @@ pub fn picker_view<'a>(
     let title = row![
         icons::icon(Glyph::Terminal, 16.0, TEXT_MUTED),
         text("Connect to")
-            .size(15.5)
+            .size(15.0)
             .font(theme::ui_semibold())
             .color(TEXT),
     ]
@@ -280,19 +275,19 @@ pub fn picker_view<'a>(
         row![
             widgets::kbd_glyph(Glyph::ArrowUp),
             widgets::kbd_glyph(Glyph::ArrowDown),
-            text("navigate").size(11.0).color(TEXT_FAINT),
+            text("navigate").size(11.0).color(TEXT_MUTED),
         ]
         .spacing(theme::SPACE_1)
         .align_y(Alignment::Center),
         row![
             widgets::kbd("Enter"),
-            text("connect").size(11.0).color(TEXT_FAINT),
+            text("connect").size(11.0).color(TEXT_MUTED),
         ]
         .spacing(theme::SPACE_1)
         .align_y(Alignment::Center),
         row![
             widgets::kbd("Esc"),
-            text("close").size(11.0).color(TEXT_FAINT),
+            text("close").size(11.0).color(TEXT_MUTED),
         ]
         .spacing(theme::SPACE_1)
         .align_y(Alignment::Center),

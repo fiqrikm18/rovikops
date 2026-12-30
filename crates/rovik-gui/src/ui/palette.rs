@@ -1,10 +1,12 @@
 //! The command palette (`Ctrl+K`): a filterable list of workspace actions
-//! and connection targets. Bound actions show their shortcut right-aligned.
+//! and connection targets styled as a Search Everywhere-style popup. Bound
+//! actions show their shortcut inline; the search row and hint footer sit on
+//! the editor canvas tone above and below the result list.
 
-use iced::widget::scrollable::Scrollable;
+use iced::widget::Scrollable;
 use iced::widget::{Id, button, column, container, row, space, text, text_input};
 use iced::window;
-use iced::{Alignment, Element, Fill, Length};
+use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{Message, OverlayMessage, PaletteMessage};
 use crate::state::{AppState, ConnectTarget, PaletteAction, PaletteState, ProjectState};
@@ -41,15 +43,10 @@ pub fn view<'a>(
 
     let list: Element<'a, Message> = if actions.is_empty() {
         let empty = column![
-            container(icons::icon(Glyph::Search, 18.0, TEXT_FAINT))
-                .width(Length::Fixed(40.0))
-                .height(Length::Fixed(40.0))
-                .center_x(Length::Fixed(40.0))
-                .center_y(Length::Fixed(40.0))
-                .style(theme::icon_badge),
+            widgets::icon_badge(Glyph::Search, TEXT_FAINT),
             text("No matching commands").size(12.0).color(TEXT_FAINT),
         ]
-        .spacing(theme::SPACE_2)
+        .spacing(theme::SPACE_3)
         .align_x(Alignment::Center);
         container(empty)
             .width(Fill)
@@ -64,16 +61,21 @@ pub fn view<'a>(
             let mut content = row![
                 icons::icon(
                     action_glyph(action),
-                    13.0,
+                    14.0,
                     if active { TEXT } else { TEXT_MUTED },
                 ),
-                text(label.clone()).size(12.5).color(TEXT),
+                text(label.clone()).size(13.0).color(TEXT),
                 space::horizontal(),
             ]
             .spacing(theme::SPACE_2)
             .align_y(Alignment::Center);
             if let Some(hint) = action.shortcut_hint() {
-                content = content.push(widgets::kbd(hint));
+                content = content.push(
+                    text(hint)
+                        .size(10.0)
+                        .font(theme::mono_font())
+                        .color(TEXT_FAINT),
+                );
             }
             list = list.push(
                 button(content)
@@ -81,49 +83,76 @@ pub fn view<'a>(
                         theme::row_button(palette_theme, status, active)
                     })
                     .width(Fill)
-                    .padding([6.0, 10.0])
+                    .padding(Padding {
+                        top: 6.0,
+                        right: theme::SPACE_2,
+                        bottom: 6.0,
+                        left: theme::SPACE_2,
+                    })
                     .on_press(overlay_message(
                         window_id,
                         OverlayMessage::Palette(PaletteMessage::Activate(index)),
                     )),
             );
         }
-        Scrollable::new(list)
-            .id(Id::new("palette-list"))
-            .direction(theme::vertical_scrollbar())
-            .style(theme::scrollable_style)
-            .height(280.0)
-            .width(Fill)
-            .into()
+        Scrollable::new(container(list).padding(Padding {
+            top: 5.0,
+            right: 5.0,
+            bottom: 5.0,
+            left: 5.0,
+        }))
+        .id(Id::new("palette-list"))
+        .direction(theme::vertical_scrollbar())
+        .style(theme::scrollable_style)
+        .height(280.0)
+        .width(Fill)
+        .into()
     };
 
-    let title = row![
-        icons::icon(Glyph::Command, 16.0, TEXT_MUTED),
-        text("Commands")
-            .size(15.5)
-            .font(theme::ui_semibold())
-            .color(TEXT),
-    ]
-    .spacing(theme::SPACE_2)
-    .align_y(Alignment::Center);
+    let search_row = container(
+        row![
+            icons::icon(Glyph::Search, 14.0, TEXT_MUTED),
+            text_input("Search commands or connections", &palette.query)
+                .on_input(move |value| {
+                    overlay_message(
+                        window_id,
+                        OverlayMessage::Palette(PaletteMessage::QueryChanged(value)),
+                    )
+                })
+                .style(theme::palette_search_input)
+                .size(13.0)
+                .padding([3.0, 0.0])
+                .width(Fill),
+        ]
+        .spacing(theme::SPACE_2)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(Padding {
+        top: theme::SPACE_2,
+        right: theme::SPACE_3,
+        bottom: theme::SPACE_2,
+        left: theme::SPACE_3,
+    })
+    .style(theme::palette_search_bar);
 
     let hints = row![
         row![
             widgets::kbd_glyph(Glyph::ArrowUp),
             widgets::kbd_glyph(Glyph::ArrowDown),
-            text("navigate").size(11.0).color(TEXT_FAINT),
+            text("navigate").size(11.0).color(TEXT_MUTED),
         ]
         .spacing(theme::SPACE_1)
         .align_y(Alignment::Center),
         row![
             widgets::kbd("Enter"),
-            text("run").size(11.0).color(TEXT_FAINT),
+            text("run").size(11.0).color(TEXT_MUTED),
         ]
         .spacing(theme::SPACE_1)
         .align_y(Alignment::Center),
         row![
             widgets::kbd("Esc"),
-            text("close").size(11.0).color(TEXT_FAINT),
+            text("close").size(11.0).color(TEXT_MUTED),
         ]
         .spacing(theme::SPACE_1)
         .align_y(Alignment::Center),
@@ -131,26 +160,33 @@ pub fn view<'a>(
     .spacing(theme::SPACE_3)
     .align_y(Alignment::Center);
 
-    column![
-        title,
-        text_input("Search commands or connections", &palette.query)
-            .on_input(move |value| {
-                overlay_message(
-                    window_id,
-                    OverlayMessage::Palette(PaletteMessage::QueryChanged(value)),
-                )
-            })
-            .style(theme::input_style)
-            .padding([8.0, 12.0]),
-        container("")
-            .height(1.0)
-            .width(Fill)
-            .style(theme::panel(theme::BORDER)),
-        list,
-        hints,
-    ]
-    .spacing(theme::SPACE_4)
-    .padding(theme::SPACE_5)
+    let footer = container(hints)
+        .width(Fill)
+        .padding(Padding {
+            top: 6.0,
+            right: theme::SPACE_3,
+            bottom: 6.0,
+            left: theme::SPACE_3,
+        })
+        .style(theme::palette_footer);
+
+    container(
+        column![
+            search_row,
+            container("")
+                .height(1.0)
+                .width(Fill)
+                .style(theme::panel(theme::BORDER)),
+            list,
+            container("")
+                .height(1.0)
+                .width(Fill)
+                .style(theme::panel(theme::BORDER)),
+            footer,
+        ]
+        .width(Fill),
+    )
+    .padding(1.0)
     .width(Fill)
     .into()
 }
