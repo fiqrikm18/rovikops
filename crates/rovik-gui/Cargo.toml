@@ -1,0 +1,25 @@
+[package]
+name = "rovik-gui"
+description = "Rovik desktop client: project launcher, connection workspace, and tmux-style split panes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rovik-gui"
+path = "src/main.rs"
+
+[dependencies]
+rovik-ssh = { path = "../rovik-ssh" }
+rovik-store = { path = "../rovik-store" }
+iced = { workspace = true }
+rio-vt = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

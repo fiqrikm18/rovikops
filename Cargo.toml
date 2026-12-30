@@ -11,13 +11,11 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+# iced 0.14 requires Rust 1.88.
+rust-version = "1.88"
 
 [workspace.lints.rust]
-# Rovik handles credentials and talks to production infrastructure.
-# First-party code stays safe Rust.
 unsafe_code = "deny"
-# Every public item documents why it exists, not just what it does.
 missing_docs = "warn"
 
 [workspace.lints.clippy]
@@ -36,18 +34,10 @@ tempfile = "3"
 clap = { version = "4.6.10", features = ["derive"] }
 rpassword = "7.5.5"
 crossterm = "0.29.0"
-eframe = { version = "0.32.3", features = ["persistence"] }
-egui_extras = { version = "0.32.3", features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Terminal core with reflow-on-resize. Default features pull the PTY driver,
-# which Rovik does not need (rovik-ssh owns connections), so only the core.
 rio-vt = { version = "0.6", default-features = false }
-# Inventory encryption at rest. AES-256-GCM for authenticated encryption,
-# Argon2id for the master-password key derivation, `keyring` for the OS
-# keychain, `zeroize` to clear key material, and `getrandom` for keys,
-# nonces, and salts. The keyring Linux backend is Secret Service (the only
-# backend that persists across reboots); keyutils is an in-memory cache.
+iced = { version = "0.14", features = ["tokio", "selector"] }
 aes-gcm = "0.11"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "kdf", "password-hash", "zeroize"] }
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
