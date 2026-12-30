@@ -32,7 +32,7 @@ Out of scope for now:
 | `rovik-ssh` | lib | SSH integration: config, host keys, auth, shell, commands, and terminal I/O. |
 | `rovik-store` | lib | Local project and saved-connection inventory: CRUD model, validation, and JSON persistence. |
 | `rovik-cli` | bin (`rovik`) | Argument parsing and output. Calls `rovik-ssh`. |
-| `rovik-gui` | bin (`rovik-gui`) | eframe SSH terminal workspace: project/connection navigator, authentication, tabs, terminal, prompts, settings. |
+| `rovik-gui` | bin (`rovik-gui`) | iced desktop client: project launcher, multi-window project workspaces, connection wizard, tmux-style split panes, and live SSH terminals. |
 
 Future integrations get one crate each, such as `rovik-sftp`,
 `rovik-docker`, and `rovik-kubernetes`. Each integration crate depends on
@@ -47,7 +47,9 @@ working around it. The first edges, `rovik-ssh → rovik-core` and
 the first code that uses it, so no dependency ever sits idle. `rovik-store`
 is a local-state crate owned by the GUI front end rather than a protocol
 integration: `rovik-gui → rovik-store`, and `rovik-store` has no dependency
-on `rovik-core`, `rovik-ssh`, or egui.
+on `rovik-core`, `rovik-ssh`, or the GUI framework. The rebuilt `rovik-gui`
+depends on `rovik-ssh` and `rovik-store` only; protocol logic stays out of
+the front end.
 
 ## Planned modules
 
@@ -63,14 +65,15 @@ Modules are listed in the crate docs and land in this order:
   data directory. The GUI never stores secrets in saved connections.
 - `rovik-cli` subcommands grow as integrations land. It starts with
   the SSH shell and `--command` mode.
-- `rovik-gui` uses domain modules with focused submodules. `design`,
-  `icons`, `ids`, `hosts`, and `settings_panel` stay single files.
-  `app` splits into `tabs`, `connections`, `panels`, and `workspace`;
-  `terminal` into `state`, `input`, and `view`; `theme` into `fonts`,
-  `palette`, `style`, and `settings`; `widgets` into `buttons`, `inputs`,
-  `surfaces`, and `tabs`; and `prompt_dialog` into `bridge` and `dialog`.
-  Module roots re-export the crate-facing items, and tests live in each
-  module's `tests.rs`.
+- `rovik-gui` is an iced daemon binary rebuilt from scratch (see the
+  2026-12-29 decisions). `app` owns the message tree, boot, update, and
+  subscriptions; `state` holds the launcher and per-window project state;
+  `bridge` carries SSH sessions, terminal events, and authentication
+  prompts between iced's tokio executor and the UI; `terminal` owns one
+  session's `rio-vt` parser, grid, and render cache; `workspace` owns tabs,
+  the pane-grid split tree, and layout persistence; `ui` holds the views,
+  terminal rendering, keyboard translation, and theme tokens. Tests live
+  beside their modules.
 
 ## Tooling and quality gates
 
@@ -120,6 +123,13 @@ Modules are listed in the crate docs and land in this order:
 | 2026-12-28 | Projects can carry an optional password that gates opening them | `Project` gains a `password_hash` field storing an Argon2id hash (`<base64(salt)>.<base64(derived_key)>`), never the plaintext password. `Inventory::verify_project_password` checks a supplied password against the hash. When a project has a password, the select-project dialog prompts for it before opening. Passwords are set/cleared via `Inventory::set_project_password`. |
 | 2026-12-28 | Startup can restore the last opened project or show a select-project screen | `Inventory` tracks `open_last_project_on_startup` (default true) and `last_opened_project_id` (updated on `set_active_project`). The GUI reads these after store unlock: when auto-open is on and a last project exists, it opens directly; otherwise it shows a select-project dialog listing all projects with a new-project action. |
 | 2026-12-28 | Connection creation uses a type picker dialog (SSH implemented, Docker/SFTP placeholders) | `ConnectionType` enum (SSH, Docker, SFTP) with a modal picker. Only SSH creates a connection; Docker and SFTP show "coming soon". The picker replaces the previous direct SSH-form launch for the "New connection" action. |
+| 2026-12-29 | Rebuild `rovik-gui` from scratch on iced 0.14 | The old eframe/egui crate was deleted as unmaintainable; DESIGN.md selects iced for the IDE-style UI: pure Rust (no webview or Node toolchain, per the 2026-12-26 decision), native multi-window via `iced::daemon`, and an Elm architecture that keeps state, update, and view separate. GPUI is not a practical standalone library, Slint fits recursive split trees poorly, and reusing the old egui code would carry the mess forward. The new crate is the GUI front end DESIGN.md defines; it depends on `rovik-ssh`, `rovik-store`, `iced`, and `rio-vt` (already a workspace dependency). Design: `docs/superpowers/specs/2026-12-29-rovik-gui-iced-design.md`. |
+| 2026-12-29 | Bump the workspace MSRV from 1.85 to 1.88 | iced 0.14 requires Rust 1.88. The pinned stable toolchain is newer (1.100), so the bump costs nothing locally and keeps `cargo build` honest about the real minimum. |
+| 2026-12-29 | Split engine: `pane_grid::State`, not a hand-rolled `PaneNode` renderer | pane_grid provides the binary split tree, draggable dividers, focus, and zoom (`maximize`/`restore`) natively, with native divider dragging instead of DIY mouse handling. The approved design left widget composition to the builder; the tmux-style outcomes (shortcuts, zoom, resize) are unchanged. |
+| 2026-12-29 | Workspace layout persistence lives inside `rovik-gui`, not a new `rovik-state` crate | `rovik-store` already owns projects and connections; DESIGN.md's proposed `rovik-state` would overlap it. Tabs, split trees (as a rebuild recipe, since pane-grid ids are opaque and change between runs), and connection environment tags persist to a `workspace.json` next to the encrypted inventory. Terminal panes restore disconnected with their target as a hint; reconnecting stays an explicit action. |
+| 2026-12-29 | Terminal rendering: `rio-vt` grid to styled `Rich` text spans; cell metrics from a widget-selector probe | v1 renders the visible grid as one `Rich` widget per line (runs become spans; backgrounds are span highlights; the cursor is an inverse cell) instead of a custom GPU widget. PTY sizing measures real glyph advance and line height through `iced::widget::selector` probes of an invisible monospace glyph and each terminal's bounds, so rows and columns match the pane exactly regardless of font metrics. Scrollback browsing and drag-to-tear-off tabs are deferred. |
+| 2026-12-29 | Connection environment tags are GUI metadata in the layout file | The tags (Prod/Staging/Dev dots in the sidebar) are not secrets and not protocol data, so `rovik-store` stays unchanged; the GUI persists a connection-id-to-tag map in `workspace.json`. |
+| 2026-12-30 | Modernize the GUI visual design: IBM Plex Sans for chrome, layered slate palette, radius/shadow tokens | The first pass rendered all UI text in monospace with flat near-black panels. IBM Plex Sans (variable weight axis, OFL, bundled) now carries chrome while JetBrains Mono stays for terminal grids, SSH targets, aliases, and shortcut hints — mono where it is data, sans where it is interface. Colors layer from window base through panels to sunken input wells; modals and the launcher card are elevated by shadow with a hairline edge instead of heavy frames; radii are tokens (6/8/12) so nested surfaces stay consistent. Template tells were removed: no all-caps eyebrows, no middle-dot chains, no "WORD — fragment" labels, sentence-case actions. Control styles (primary/secondary/ghost/danger/row) are single theme functions every view builds from. |
 
 ## Open questions
 
